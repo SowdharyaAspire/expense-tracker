@@ -77,7 +77,7 @@ const isIncome = t => t.type === 'Credit' && kindOf(t) === 'Income';
 function salaryDay() { return Number(state.data?.settings?.salaryDay) || 0; }
 /** Month a transaction counts in: salary credited on/after the salary day counts for the next month. */
 function effMonth(t) {
-  const m = t.date.slice(0, 7), sd = salaryDay();
+  const m = t.date.slice(0, 7), sd = Math.min(salaryDay(), daysInMonth(m));   // 31 = last day of any month
   if (sd && t.type === 'Credit' && t.category === 'Salary' && Number(t.date.slice(8, 10)) >= sd) return shiftMonth(m, 1);
   return m;
 }
@@ -576,7 +576,8 @@ function viewSettings() {
   </section>
   <section class="card"><h2>Salary month</h2>
     <p class="muted small">Salary credited on or after this day of the month counts as <b>next month's</b> income
-      (e.g. 25: salary on 30 Nov counts for December). 0 = off. Only the <b>💼 Salary</b> category moves.</p>
+      (e.g. 25: salary on 30 Nov counts for December; 31 = last day of each month). 0 = off. Only the <b>💼 Salary</b> category moves.
+      Tip: a day a few days before month end (like 25) also catches salary paid early for weekends or holidays.</p>
     <div class="row"><label class="field" style="flex:1;margin:0"><input id="set-salary-day" inputmode="numeric" value="${salaryDay() || ''}" placeholder="0 (off)"></label>
       <button class="btn" style="width:auto;margin:0;padding:11px 18px" data-act="salary-save">Save</button></div>
   </section>
