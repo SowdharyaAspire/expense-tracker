@@ -17,8 +17,9 @@
 </head>
 <body>
   <header class="top">
-    <h1 id="title">Expenses</h1>
+    <h1><span class="hello" id="hello"></span><span id="title">Expenses</span></h1>
     <button id="sync" class="icon-btn" aria-label="Refresh">⟳</button>
+    <button class="icon-btn" data-tab-go="settings" aria-label="Settings">⚙️</button>
   </header>
   <div id="banner" class="banner" hidden></div>
   <main id="view"></main>
@@ -27,8 +28,8 @@
     <button data-tab="home" class="on"><span>🏠</span>Home</button>
     <button data-tab="list"><span>📋</span>Payments</button>
     <button data-tab="add" class="add" aria-label="Add expense"><span>＋</span></button>
+    <button data-tab="insights"><span>💡</span>Insights<b class="dot" id="ins-dot" hidden></b></button>
     <button data-tab="reports"><span>📊</span>Reports</button>
-    <button data-tab="settings"><span>⚙️</span>Settings</button>
   </nav>
 
   <div id="sheet" class="sheet" hidden>
