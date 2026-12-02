@@ -99,6 +99,8 @@ function doPost(e) {
     migrate_();
     switch (body.action) {
       case 'sms': return json_(ingest_(body.text, body.sender, body.at ? new Date(body.at) : new Date(), 'SMS'));
+      // From the helper script in another Gmail account (apps-script/helper/PersonalGmail.gs).
+      case 'email': return json_(ingest_(emailCore(body.text), body.sender, body.at ? new Date(body.at) : new Date(), 'Email'));
       case 'paste': return json_(pasteMessages_(body.text));
       case 'import': return json_(importStatement_(body));
       case 'settings': return json_(saveSettings_(body.settings || {}));
@@ -530,14 +532,14 @@ function dailySummary() {
  */
 function scanGmail() {
   var q = PropertiesService.getScriptProperties().getProperty('GMAIL_QUERY') ||
-    'newer_than:2d -label:expense-logged (from:icicibank.com OR from:sbi.co.in OR from:cityunionbank.com OR from:cub.bank.in) (debited OR credited OR spent)';
+    'newer_than:2d -label:expense-logged (from:icicibank.com OR from:bank.in OR from:sbi.co.in OR from:cityunionbank.com) (debited OR credited OR spent)';
   var label = GmailApp.getUserLabelByName('expense-logged') || GmailApp.createLabel('expense-logged');
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
     GmailApp.search(q, 0, 30).forEach(function (thread) {
       thread.getMessages().forEach(function (m) {
-        var text = m.getPlainBody().replace(/\s+/g, ' ').slice(0, 1200);
+        var text = emailCore(m.getPlainBody());
         ingest_(text, m.getFrom(), m.getDate(), 'Email');
       });
       thread.addLabel(label);

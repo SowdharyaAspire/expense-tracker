@@ -190,6 +190,17 @@ function parseNarration(text) {
   return { payee: payee.trim(), upi: upi, ref: refM ? refM[1] : '', mode: narrationMode(t) };
 }
 
+/**
+ * The transaction part of a bank alert email: drops the footer ("never share your OTP", disclaimers...)
+ * so safety reminders are not mistaken for an OTP message, and keeps the first 800 characters.
+ */
+function emailCore(text) {
+  var t = String(text || '').replace(/\s+/g, ' ').trim();
+  var cut = t.search(/never share|do not share|don't share|please do not reply|this is a (system|computer)[- ]generated|disclaimer|to unsubscribe|for any (queries|clarification)|in case you have not|if you have not (done|made|authori[sz]ed)|if this transaction was not|call (us|our) (at|on)|warm regards|regards,|sincerely/i);
+  if (cut > 40) t = t.slice(0, cut);
+  return t.slice(0, 800);
+}
+
 /** Splits pasted text into separate messages (blank lines, or a new "ICICI Bank Acct..."-style start). */
 function splitMessages(text) {
   return String(text || '').split(/\n\s*\n/).map(function (s) { return s.trim(); }).filter(Boolean);
@@ -241,5 +252,5 @@ function categorize(tx, rules, raw) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { parseMessage: parseMessage, categorize: categorize, ruleMatches: ruleMatches, detectDate: detectDate, splitMessages: splitMessages, parseNarration: parseNarration };
+  module.exports = { parseMessage: parseMessage, categorize: categorize, ruleMatches: ruleMatches, detectDate: detectDate, splitMessages: splitMessages, parseNarration: parseNarration, emailCore: emailCore };
 }
