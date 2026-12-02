@@ -242,6 +242,7 @@ function ingestInner_(text, sender, when, source, dateFromText) {
   }
   var c = categorize(tx, readRules_(), text);
   tx.category = c.category;
+  cashRent_(tx);
   tx.person = c.person;
   tx.review = c.category === 'Uncategorised' || (tx.type === 'Credit' && c.category === 'Received');
 
@@ -296,6 +297,7 @@ function importStatement_(body) {
     };
     var c = categorize(tx, rules, tx.raw);
     tx.category = c.category; tx.person = c.person;
+    cashRent_(tx);
     tx.review = c.category === 'Uncategorised' || (tx.type === 'Credit' && c.category === 'Received');
     var sk = stmtKey(tx.date, tx.type, tx.amount, tx.raw);
     var dup = earlier[sk] > 0 || existing.concat(out).some(function (e) {
@@ -508,10 +510,27 @@ function readSettings_() {
   return s;
 }
 
+/**
+ * Rent paid in cash: an ATM withdrawal in the first days of the month within the usual rent range is Rent.
+ * Owner's rule (settings.cashRent, default first 7 days, 14,000-15,000).
+ */
+function cashRent_(tx) {
+  if (tx.type !== 'Debit' || tx.category !== 'Cash Withdrawal') return;
+  var r = readSettings_().cashRent;
+  if (r === null) return;
+  r = r || { maxDay: 7, min: 14000, max: 15000 };
+  var day = Number(String(tx.date).slice(8, 10));
+  if (day <= r.maxDay && tx.amount >= r.min && tx.amount <= r.max) {
+    tx.category = 'Rent';
+    tx.note = tx.note || 'Rent paid in cash (first-week withdrawal)';
+  }
+}
+
 function saveSettings_(changes) {
   var s = readSettings_();
   if (changes.salaryDay !== undefined) s.salaryDay = Math.max(0, Math.min(31, Number(changes.salaryDay) || 0));
   if (changes.taxRegime === 'new' || changes.taxRegime === 'old') s.taxRegime = changes.taxRegime;
+  if (changes.cashRent !== undefined) s.cashRent = changes.cashRent;   // {maxDay, min, max} or null to switch off
   PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(s));
   return { status: 'saved', settings: s };
 }
