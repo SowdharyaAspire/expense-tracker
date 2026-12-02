@@ -13,19 +13,35 @@ var EXPENSE_KEY = 'PASTE_SECRET_KEY';
 
 // Bank senders: ICICI, SBI, City Union Bank (old domains and the new *.bank.in domains).
 var BANK_QUERY = 'newer_than:7d -label:expense-logged ' +
-  '(from:icicibank.com OR from:bank.in OR from:sbi.co.in OR from:onlinesbi.sbi OR from:cityunionbank.com OR from:cityunionbank.in) ' +
+  '(from:icicibank.com OR from:bank.in OR from:sbi.co.in OR from:onlinesbi.sbi OR from:cityunionbank.com OR from:cityunionbank.in OR from:axisbank.com) ' +
   '(debited OR credited OR spent OR withdrawn OR transaction)';
+
+function hourly() { sendBankAlerts(); }
 
 function setup() {
   ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
-  ScriptApp.newTrigger('sendBankAlerts').timeBased().everyHours(1).create();
+  ScriptApp.newTrigger('hourly').timeBased().everyHours(1).create();
   sendBankAlerts();
   Logger.log('Done. Bank alert emails are now checked every hour.');
 }
 
-function sendBankAlerts() {
+// One-time: Axis alert emails since 1 April 2026 (other banks for that period came from statements).
+// Run backfillAxisTest() first (5 emails), check the app, then backfillAxis() for the rest.
+var AXIS_BACKFILL_QUERY = 'after:2026/04/01 -label:expense-logged from:axisbank.com (debited OR credited OR spent OR withdrawn OR transaction)';
+function backfillAxisTest() { sendBankAlerts(AXIS_BACKFILL_QUERY, 5); }
+function backfillAxis() {
+  var start = Date.now();
+  while (Date.now() - start < 4.5 * 60 * 1000) {          // stay under the 6-minute limit; run again if it says more remain
+    if (!sendBankAlerts(AXIS_BACKFILL_QUERY, 25)) break;
+  }
+  var left = GmailApp.search(AXIS_BACKFILL_QUERY, 0, 1).length;
+  Logger.log(left ? 'More Axis emails remain: run backfillAxis() again.' : 'Axis backfill complete.');
+}
+
+/** Sends matching bank emails to the tracker. Returns the number of threads handled. */
+function sendBankAlerts(query, max) {
   var label = GmailApp.getUserLabelByName('expense-logged') || GmailApp.createLabel('expense-logged');
-  var threads = GmailApp.search(BANK_QUERY, 0, 50);
+  var threads = GmailApp.search(query || BANK_QUERY, 0, max || 50);
   var counts = {};
   threads.forEach(function (thread) {
     var allOk = true;
@@ -51,4 +67,17 @@ function sendBankAlerts() {
     if (allOk) thread.addLabel(label);   // failed ones are tried again next hour
   });
   Logger.log('Bank emails checked: ' + threads.length + ' ' + JSON.stringify(counts));
+  return threads.length;
+}
+
+/** Diagnostic: lists sender + subject (no message bodies) of Axis-related emails since March 2026. */
+function findAxisMails() {
+  var seen = {};
+  GmailApp.search('after:2026/03/01 axis', 0, 100).forEach(function (t) {
+    var m = t.getMessages()[0];
+    var k = m.getFrom().replace(/.*</, '').replace('>', '') + ' | ' + t.getFirstMessageSubject().slice(0, 60);
+    seen[k] = (seen[k] || 0) + t.getMessageCount();
+  });
+  Object.keys(seen).sort(function (a, b) { return seen[b] - seen[a]; }).slice(0, 25)
+    .forEach(function (k) { Logger.log(seen[k] + ' x ' + k); });
 }

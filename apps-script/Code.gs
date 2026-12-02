@@ -571,7 +571,7 @@ function dailySummary() {
  */
 function scanGmail() {
   var q = PropertiesService.getScriptProperties().getProperty('GMAIL_QUERY') ||
-    'newer_than:2d -label:expense-logged (from:icicibank.com OR from:bank.in OR from:sbi.co.in OR from:cityunionbank.com) (debited OR credited OR spent)';
+    'newer_than:2d -label:expense-logged (from:icicibank.com OR from:bank.in OR from:sbi.co.in OR from:cityunionbank.com OR from:axisbank.com) (debited OR credited OR spent)';
   var label = GmailApp.getUserLabelByName('expense-logged') || GmailApp.createLabel('expense-logged');
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);

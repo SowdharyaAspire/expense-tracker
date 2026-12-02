@@ -6,7 +6,8 @@
 var BANKS = [
   { name: 'ICICI', re: /icici/i },
   { name: 'SBI', re: /\bsbi|state bank/i },
-  { name: 'CUB', re: /\bcub|city union/i }
+  { name: 'CUB', re: /\bcub|city union/i },
+  { name: 'Axis', re: /axis\s*bank|axisbank/i }
 ];
 
 // Messages that mention money but are not a completed payment.
@@ -94,7 +95,7 @@ var PAYEE_DEBIT = [
   new RegExp('\\btrf\\s+to\\s+(.+?)' + END, 'i'),               // SBI: "trf to SWIGGY Refno ..."
   new RegExp('\\b(?:paid|sent|transferred|transfer)\\s+to\\s+(?:vpa\\s+)?(.+?)' + END, 'i'),
   new RegExp('\\bfavou?ring\\s+(.+?)' + END, 'i'),
-  /\b(?:upi|imps|neft|pos|nach|ach)\/(?:[a-z]*\d+\/)+([a-z][^\/\n.;]{1,40})/i, // "UPI/4335.../BIGBASKET"
+  /\b(?:upi|imps|neft|pos|nach|ach)\/(?:[a-z0-9]*\d[a-z0-9]*\/)+([a-z][^\/\n.;]{1,40})/i, // "UPI/4335.../BIGBASKET", Axis "UPI/P2M/6111.../SWIGGY"
   new RegExp('\\bat\\s+(.+?)' + END, 'i'),                      // card: "spent ... at AMAZON on"
   new RegExp('\\bon\\s+([a-z][a-z0-9 &*._-]{2,40}?)' + END, 'i'), // card: "on 01-Dec-26 on AMAZON PAY IN."
   /\binfo:?\s*(?:upi|imps|neft|pos|ach|nach)?[\/-]?(?:[a-z]{0,4}\d+[\/-])?([a-z][^\/\n]{1,40})/i,
@@ -103,6 +104,7 @@ var PAYEE_DEBIT = [
   new RegExp('\\bto\\s+(?:vpa\\s+)?(.+?)' + END, 'i')
 ];
 var PAYEE_CREDIT = [
+  /\b(?:upi|imps|neft|rtgs)\/(?:[a-z0-9]*\d[a-z0-9]*\/)*([a-z][^\/\n.;]{1,40})/i,  // Axis "by NEFT/EXAMPLE SOFTWARE/N123"
   /\bby\s+transfer\s*:\s*([^:]+?)\s+to\s+/i,                     // CUB: "BY TRANSFER:<SENDER> TO <YOU>"
   /\bby\s+credit\s*:\s*([a-z][a-z ]+?)(?:[_:\d]|\s+on\b)/i,       // CUB: "BY CREDIT:UPIMI_OLR ADJ_..."
   new RegExp('\\b(?:from|by)\\s+(?:vpa\\s+)?(.+?)' + END, 'i'),
