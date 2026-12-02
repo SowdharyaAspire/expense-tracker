@@ -105,6 +105,7 @@ function doPost(e) {
       case 'import': return json_(importStatement_(body));
       case 'settings': return json_(saveSettings_(body.settings || {}));
       case 'rules': return json_(editRules_(body.add || [], body.remove || []));
+      case 'bulkUpdate': return json_(bulkUpdate_(body.items || []));
       case 'data': return json_(getData_(body));
       case 'add': return json_(addManual_(body.tx || {}));
       case 'update': return json_(updateTx_(body.id, body.changes || {}, body.remember));
@@ -429,6 +430,31 @@ function updateTx_(id, changes, remember) {
   if (before !== tx.category) checkBudget_(tx);
   delete tx._row;
   return { status: 'updated', tx: tx, alsoUpdated: updatedOthers };
+}
+
+/** Many edits in one go: [{id, changes}] - reads the sheet once and writes it back once (fast). */
+function bulkUpdate_(items) {
+  var sh = sheet_(SHEET_TX);
+  var n = sh.getLastRow() - 1;
+  if (n < 1 || !items.length) return { status: 'updated', updated: 0 };
+  var range = sh.getRange(2, 1, n, TX_COLS.length);
+  var values = range.getValues();
+  var idCol = TX_COLS.indexOf('id'), at = {};
+  values.forEach(function (row, i) { at[String(row[idCol])] = i; });
+  var updated = 0;
+  items.forEach(function (it) {
+    var i = at[String(it.id)];
+    if (i === undefined) return;
+    var o = {};
+    TX_COLS.forEach(function (c, j) { o[c] = values[i][j]; });
+    var tx = normTx_(o);
+    EDITABLE.forEach(function (c) { if (it.changes && it.changes[c] !== undefined) tx[c] = it.changes[c]; });
+    if (!it.changes || it.changes.review === undefined) tx.review = false;
+    values[i] = txToRow_(tx);
+    updated++;
+  });
+  range.setValues(values);
+  return { status: 'updated', updated: updated };
 }
 
 /** Adds rules at the top (highest priority) and removes rules by keyword + type. */
