@@ -145,14 +145,17 @@ function detectDate(text) {
   return y + '-' + (m < 10 ? '0' : '') + m + '-' + (d < 10 ? '0' : '') + d;
 }
 
-var NARRATION_NOISE = /^(upi|dr|cr|cms|mmt|to transfer|by transfer|transfer|payment|paid|pay|neft|imps|rtgs|nach|ach|pos|ecom|inb|mob|mb|bil|onl|ft|trf|p2a|p2m|collect|sent using paytm upi|upi intent|na|null|from|to|ref|txn|icici bank|state bank of india|sbi|city union bank|cub|[a-z]{4}0[a-z0-9]{6}|[a-z]{4})$/i;
+var NARRATION_NOISE = /^(upi|dr|cr|cms|mmt|vin|onl|nfs|to transfer|by transfer|transfer|payment|paid|pay|neft|imps|rtgs|nach|ach|pos|ecom|inb|mob|mb|bil|onl|ft|trf|p2a|p2m|collect|sent using paytm upi|upi intent|na|null|from|to|ref|txn|icici bank|state bank of india|sbi|city union bank|cub|[a-z]{4}0[a-z0-9]{6}|[a-z]{4})$/i;
 
 /**
  * Reads a bank statement description, e.g. ICICI "UPI/RAVI KUMAR S/ravi@okaxis/Payment/ICICI Bank/611111111111"
  * or SBI "TO TRANSFER-UPI/DR/611111111111/RAVI /YESB/ravi@ok/UPI". Returns {payee, upi, ref, mode}.
  */
 function narrationMode(t) {
-  if (/\bpos\b.*\bpurch|\bpos\b|\becom\b/i.test(t)) return 'Card';                 // SBI "POS ATM PURCH" is a card purchase
+  if (/\bpos\b.*\bpurch|\bpos\b|\becom\b|^vin\//i.test(t)) return 'Card';          // ICICI "VIN/..." = debit card
+  if (/\bimps/i.test(t)) return 'IMPS';
+  if (/\bneft\b/i.test(t)) return 'NEFT';
+  if (/cash deposit/i.test(t)) return 'Cash';                 // SBI "POS ATM PURCH" is a card purchase
   if (/\bach\s*dr\b|\bachdr\b|\bnach\b|autopay|\bsi\b/i.test(t)) return 'Auto-debit';
   var m = detectMode(t);
   return m === 'Other' && /\bcash\b|\batw\b|\bnwd\b/i.test(t) ? 'ATM' : m;
@@ -160,7 +163,21 @@ function narrationMode(t) {
 
 function narrationPayee_(t) {
   var m;
+  if (/cash deposit/i.test(t)) return 'Cash deposit';
+  if (/olr\s*adj/i.test(t)) return 'FD interest';
+  if (/funds\s*:\s*fd\b|fd\s+closure|premature/i.test(t)) return 'FD closure';
   if (/\batm\s+(wdl|cash)|\bcash\s+wdl|\bnwd\b|\batw\b/i.test(t) && !/\bpurch/i.test(t)) return 'ATM cash withdrawal';
+  if (/int\s+trf\s+frm|\bint\.?\s*pd\b|interest/i.test(t) && !/\bupi\//i.test(t)) return 'FD interest';
+  if ((m = t.match(/imps[a-z]*\d+\s*:\s*([^\/:]+?)\s*\//i))) return m[1];                       // CUB "IMPSICI6111...:<NAME>/<REMARK>"
+  if ((m = t.match(/transfer\s*:\s*.+?\s+to\s+([^:]+?)\s*:/i))) return m[1];                      // CUB "TO TRANSFER:<YOU> TO <PAYEE>:"
+  if ((m = t.match(/neft:utr:[^:]*:[a-z]{4}0[a-z0-9]{6}:([^:]+?)\s*::/i))) return m[1];               // CUB "NEFT:UTR:...:<IFSC>:<PAYEE>::"
+  if ((m = t.match(/neft\*[a-z0-9]+\*[a-z0-9]+\*\s*(.+?)[\s0-]*$/i))) return m[1];                 // SBI "NEFT*HDFC0000240*HDFCH...*ADITYA BIRLA 0"
+  if ((m = t.match(/\bach\s*cr\s+\S+\s+\d+\s+(.+?)(?:\s+\d{6,})?$/i))) return m[1];            // SBI dividend "ACHCr HDFC0273 3000018137 TML DIV 30062026"
+  if (/^cemtex/i.test(t) && (m = t.match(/\d([A-Z][A-Z .&]{3,})$/))) return m[1];                    // "...5298219802HINDALCO INDUSTRIES L"
+  if (/\blad\b|loan\s+(repayment|settlement)\s*::/i.test(t) && !/^(mmt|upi)\//i.test(t)) return 'Loan against FD';
+  if (/\brd\s+\d{9,}/i.test(t)) return 'RD instalment';                                             // CUB "EMI:: RD 5008..."
+  if (/atm\s*card\s+amc|\bamc\b.*\*/i.test(t)) return 'Debit card annual fee';
+  if (/charges?\b/i.test(t) && !/\bupi\//i.test(t)) return 'Bank charges';
   if ((m = t.match(/\*\s*([a-z][a-z0-9.&'-]*(?:\s[a-z][a-z0-9.&'-]*)?)/i)) && /\bpos\b|\becom\b|\bpyu\b/i.test(t)) return m[1].replace(/\s+[A-Z][a-z]+$/, '');  // "PYU*Flipkart Bengaluru"
   if ((m = t.match(/\bach\s*dr\s+\S+\s+\d+\s+(?:tp\s+ach\s+)?(.+)$/i))) return m[1];                              // SBI "ACHDr YESB00709 000011111 INDIAN CLEARIN"
   if ((m = t.match(/autopay~([^~]+)/i))) return m[1];                                                            // SBI "INB AutoPay~ICICIPrude~..."
@@ -168,12 +185,12 @@ function narrationPayee_(t) {
 }
 
 function parseNarration(text) {
-  var t = String(text || '').replace(/\s+/g, ' ').trim();
+  var t = String(text || '').replace(/\s+/g, ' ').trim().replace(/\s+\d{10,}\s+at\s+\d+\s+.*$/i, '');
   var refM = t.match(/(?:^|[^\d])(\d{12})(?!\d)/) || t.match(/\bref\D{0,5}(\d{9,})\b/i);
   var upi = detectUpi(t);
   var payee = narrationPayee_(t);
   // SBI wraps "WDL TFR"/"DEP TFR"/"DEBIT" in front of the UPI path, and splits words over lines.
-  var core = t.replace(/^(?:(?:wdl|dep)\s+tfr|debit|credit)\s+/i, '').replace(/\s+\d{10,}\s+at\s+\d+\s+.*$/i, '');
+  var core = t.replace(/^(?:(?:wdl|dep)\s+tfr|debit|credit|cemtex\s+dep|(?:to|by)(?:\s+(?:onl|int\s+transfer|transfer|atm))?)\s*:?\s*/i, '').replace(/\s+\d{10,}\s+at\s+\d+\s+.*$/i, '');
   var parts = payee ? [] : core.split(/[\/|~]|\s-\s|-(?=[A-Z]{3})/);
   // ICICI IMPS: "MMT/IMPS/<ref>/<remark>/<NAME>/<IFSC>" - the name comes after the remark.
   if (/^mmt\/imps\//i.test(t) && parts[4] && /[a-z]{2}/i.test(parts[4])) parts = [parts[4]];

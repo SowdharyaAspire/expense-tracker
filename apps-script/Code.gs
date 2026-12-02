@@ -104,6 +104,7 @@ function doPost(e) {
       case 'paste': return json_(pasteMessages_(body.text));
       case 'import': return json_(importStatement_(body));
       case 'settings': return json_(saveSettings_(body.settings || {}));
+      case 'rules': return json_(editRules_(body.add || [], body.remove || []));
       case 'data': return json_(getData_(body));
       case 'add': return json_(addManual_(body.tx || {}));
       case 'update': return json_(updateTx_(body.id, body.changes || {}, body.remember));
@@ -182,7 +183,16 @@ function readCategories_() {
 /** One-time upgrades of an existing sheet (new columns, new built-in categories). Safe to run many times. */
 function migrate_() {
   var props = PropertiesService.getScriptProperties();
-  if (props.getProperty('SCHEMA') === '2') return;
+  if (props.getProperty('SCHEMA') === '3') return;
+  if (props.getProperty('SCHEMA') === '2') {
+    var haveCats = {};
+    readCategories_().forEach(function (c) { haveCats[c.name] = true; });
+    DEFAULT_CATEGORIES.forEach(function (c) {
+      if (!haveCats[c[0]]) sheet_(SHEET_CAT).appendRow(c.concat([DEFAULT_TAX[c[0]] || '']));
+    });
+    props.setProperty('SCHEMA', '3');
+    return;
+  }
   var tx = sheet_(SHEET_TX);
   tx.getRange(1, TX_COLS.length).setValue('Tax section').setFontWeight('bold');
   tx.getRange(1, TX_COLS.length, tx.getMaxRows(), 1).setNumberFormat('@');
@@ -198,7 +208,7 @@ function migrate_() {
   DEFAULT_CATEGORIES.forEach(function (c) {
     if (!have[c[0]]) cat.appendRow(c.concat([DEFAULT_TAX[c[0]] || '']));
   });
-  props.setProperty('SCHEMA', '2');
+  props.setProperty('SCHEMA', '3');
 }
 
 function newId_() { return Utilities.formatDate(new Date(), TZ, 'yyMMddHHmmss') + Math.random().toString(36).slice(2, 6); }
@@ -264,10 +274,20 @@ function importStatement_(body) {
   var existing = readTxs_();
   var out = [], added = 0, dups = 0;
   var now = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm:ss');
+  // Earlier statement rows without a reference number, counted by date+type+amount+description, so an overlapping
+  // re-import is recognised while two genuine identical payments on one day (e.g. two SIPs) are both kept.
+  var stmtKey = function (date, type, amount, raw) {
+    return [date, type, Number(amount).toFixed(2), String(raw || '').replace(/\s+/g, '').toLowerCase().slice(0, 80)].join('|');
+  };
+  var earlier = {};
+  existing.forEach(function (e) {
+    if (e.source === 'Statement') { var k = stmtKey(e.date, e.type, e.amount, e.raw); earlier[k] = (earlier[k] || 0) + 1; }
+  });
   rows.forEach(function (r) {
     var amount = Number(r.amount) || 0;
     if (!(amount > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(String(r.date))) return;
     var n = parseNarration(r.narration);
+    if (r.type === 'Credit' && n.payee === 'ATM cash withdrawal') n.payee = 'Cash deposit';
     var tx = {
       id: newId_() + out.length, date: String(r.date), time: '', type: r.type === 'Credit' ? 'Credit' : 'Debit', amount: amount,
       payee: n.payee, upi: n.upi, mode: n.mode, bank: bank, account: account, ref: String(r.ref || n.ref || ''),
@@ -276,12 +296,13 @@ function importStatement_(body) {
     var c = categorize(tx, rules, tx.raw);
     tx.category = c.category; tx.person = c.person;
     tx.review = c.category === 'Uncategorised' || (tx.type === 'Credit' && c.category === 'Received');
-    var dup = existing.concat(out).some(function (e) {
+    var sk = stmtKey(tx.date, tx.type, tx.amount, tx.raw);
+    var dup = earlier[sk] > 0 || existing.concat(out).some(function (e) {
       if (e.type !== tx.type || Math.abs(e.amount - tx.amount) > 0.001) return false;
       if (tx.ref && e.ref) return e.ref === tx.ref;
       return e.date === tx.date && (!e.account || e.account === tx.account) && e.source !== 'Statement';
     });
-    if (dup) { dups++; return; }
+    if (dup) { if (earlier[sk] > 0) earlier[sk]--; dups++; return; }
     // Own transfer: the other side (opposite type, same amount and UPI ref) is already logged from another account.
     if (tx.ref) {
       var other = existing.filter(function (e) {
@@ -408,6 +429,24 @@ function updateTx_(id, changes, remember) {
   if (before !== tx.category) checkBudget_(tx);
   delete tx._row;
   return { status: 'updated', tx: tx, alsoUpdated: updatedOthers };
+}
+
+/** Adds rules at the top (highest priority) and removes rules by keyword + type. */
+function editRules_(add, remove) {
+  var sh = sheet_(SHEET_RULES), removed = 0;
+  var rows = readRows_(SHEET_RULES, RULE_COLS);
+  for (var i = rows.length - 1; i >= 0; i--) {
+    var r = rows[i];
+    if (remove.some(function (x) { return String(x.keyword).toLowerCase() === String(r.keyword).toLowerCase() && (!x.type || x.type === String(r.type || 'Debit')); })) {
+      sh.deleteRow(r._row); removed++;
+    }
+  }
+  add.slice().reverse().forEach(function (a) {
+    if (!a.keyword || !a.category) return;
+    sh.insertRowBefore(2);
+    sh.getRange(2, 1, 1, 4).setValues([[String(a.keyword), String(a.category), String(a.type || 'Debit'), String(a.person || '')]]);
+  });
+  return { status: 'rules updated', added: add.length, removed: removed };
 }
 
 function deleteTx_(id) {

@@ -24,6 +24,7 @@ var DEFAULT_CATEGORIES = [
   ['Health Insurance', 'Expense', 0, '🩺'],
   ['Donations', 'Expense', 0, '🙏'],
   ['Cash Withdrawal', 'Expense', 0, '🏧'],
+  ['Bank Charges', 'Expense', 0, '🧾'],
   ['Other', 'Expense', 0, '📦'],
   ['Uncategorised', 'Expense', 0, '❓'],
   ['Mutual Fund', 'Saving', 0, '📈'],
@@ -34,11 +35,14 @@ var DEFAULT_CATEGORIES = [
   ['NPS', 'Saving', 0, '👵'],
   ['FD Withdrawal', 'Transfer', 0, '🔓'],
   ['Own Transfer', 'Transfer', 0, '🔁'],
+  ['Loan', 'Transfer', 0, '🏦'],
+  ['MF Redemption', 'Transfer', 0, '📤'],
   ['Salary', 'Income', 0, '💼'],
   ['Received', 'Income', 0, '📥'],
   ['Received Back', 'Income', 0, '↩️'],
   ['Refund', 'Income', 0, '💸'],
-  ['Interest', 'Income', 0, '🪙']
+  ['Interest', 'Income', 0, '🪙'],
+  ['Dividend', 'Income', 0, '💰']
 ];
 
 // Default tax section per category (old tax regime names; new Income-tax Act 2025 numbers in TAX_SECTIONS in the app).
@@ -75,8 +79,17 @@ var DEFAULT_RULES = [
   ['health insurance', 'Health Insurance'], ['mediclaim', 'Health Insurance'], ['hdfc ergo', 'Health Insurance'],
   ['nps', 'NPS'], ['nps trust', 'NPS'], ['protean', 'NPS'], ['nsdl e-gov', 'NPS'], ['ppf', 'PPF'], ['public provident', 'PPF'],
   ['donation', 'Donations'], ['pm cares', 'Donations'],
+  ['loan against fd', 'Loan'], ['loan against fd', 'Loan', 'Credit'], ['lad', 'Loan'], ['lad', 'Loan', 'Credit'],
+  ['rd instalment', 'RD'], ['debit card annual fee', 'Bank Charges'], ['amc', 'Bank Charges'], ['bmtc', 'Travel'],
   ['fixed deposit', 'Fixed Deposit'], ['term deposit', 'Fixed Deposit'], ['fd', 'Fixed Deposit'], ['td', 'Fixed Deposit'],
-  ['fd int', 'Interest', 'Credit'], ['fd interest', 'Interest', 'Credit'], ['int pd', 'Interest', 'Credit'],
+  ['fd interest', 'Interest', 'Credit'], ['int trf', 'Interest', 'Credit'], ['fd int', 'Interest', 'Credit'],
+  ['cash deposit', 'Own Transfer', 'Credit'], ['lad', 'Loan'], ['lad', 'Loan', 'Credit'], ['loan against fd', 'Loan'],
+  ['loan against fd', 'Loan', 'Credit'], ['loan repayment', 'Loan'], ['loan settlement', 'Loan'],
+  ['cemtex', 'Dividend', 'Credit'], ['div', 'Dividend', 'Credit'], ['dividend', 'Dividend', 'Credit'],
+  ['indian clearing', 'MF Redemption', 'Credit'], ['indian clearin', 'MF Redemption', 'Credit'],
+  ['bank charges', 'Bank Charges'], ['charges', 'Bank Charges'], ['charge', 'Bank Charges'],
+  ['bundl', 'Online Food'], ['bundl techn', 'Online Food'], ['kotakmutua', 'Mutual Fund'], ['kotak mutual', 'Mutual Fund'],
+  ['postal.ins', 'Insurance'], ['post al.ins', 'Insurance'], ['fd interest', 'Interest', 'Credit'], ['int pd', 'Interest', 'Credit'],
   ['fd closure', 'FD Withdrawal', 'Credit'], ['fd maturity', 'FD Withdrawal', 'Credit'], ['premature', 'FD Withdrawal', 'Credit'],
   ['fixed deposit', 'FD Withdrawal', 'Credit'], ['term deposit', 'FD Withdrawal', 'Credit'], ['fd', 'FD Withdrawal', 'Credit'],
   ['iciciprude', 'Mutual Fund'], ['icici prudential', 'Mutual Fund'], ['icici pru', 'Mutual Fund'],
