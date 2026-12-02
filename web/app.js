@@ -261,12 +261,125 @@ function insightRows(list) {
     <span class="mid"><div class="name" style="white-space:normal">${esc(i.title)}</div><div class="sub" style="white-space:normal">${esc(i.text)}</div></span></button>`).join('');
 }
 
+
+// ------------------------------------------------------------ charts (inline SVG)
+// Fixed categorical order --s1..--s8 (validated palette, light/dark steps in CSS); more than 6 slices fold into "Other".
+const SERIES = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s6)', 'var(--s7)', 'var(--s8)'];
+
+function shortInr(n) {
+  n = Math.abs(n);
+  if (n >= 10000000) return '₹' + (n / 10000000).toFixed(1).replace(/\.0$/, '') + 'Cr';
+  if (n >= 100000) return '₹' + (n / 100000).toFixed(1).replace(/\.0$/, '') + 'L';
+  if (n >= 1000) return '₹' + (n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, '') + 'k';
+  return '₹' + Math.round(n);
+}
+
+function chartBox(id, title, sub, body, legend) {
+  return `<section class="card chart" id="${id}"><h2>${esc(title)}${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</h2>
+    <div class="readout muted" data-readout>Tap the chart to see amounts</div>${body}${legend || ''}</section>`;
+}
+
+/** Donut: where the money went this month (top 6 categories + Other). Legend rows double as labels and drill-downs. */
+function donutChart(list) {
+  const by = {};
+  list.forEach(t => { by[t.category] = (by[t.category] || 0) + t.amount; });
+  let rows = Object.entries(by).sort((a, b) => b[1] - a[1]);
+  const total = rows.reduce((a, r) => a + r[1], 0);
+  if (!total) return '';
+  if (rows.length > 7) { const rest = rows.slice(6).reduce((a, r) => a + r[1], 0); rows = rows.slice(0, 6).concat([['Other', rest, true]]); }
+  const R = 60, W = 18, C = 2 * Math.PI * R;
+  let off = 0;
+  const arcs = rows.map(([name, v, other], i) => {
+    const len = v / total * C;
+    const color = other ? 'var(--s-other)' : SERIES[i];
+    const tip = `${name}: ${inr(v)} (${Math.round(v / total * 100)}%)`;
+    const a = `<circle cx="75" cy="75" r="${R}" fill="none" stroke="${color}" stroke-width="${W}" stroke-dasharray="${Math.max(0, len - 2).toFixed(2)} ${(C - Math.max(0, len - 2)).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 75 75)" data-tip="${esc(tip)}"/>`;
+    off += len;
+    return a;
+  }).join('');
+  const legend = rows.map(([name, v, other], i) => `<button ${other ? '' : `data-drill-cat="${esc(name)}"`} data-tip="${esc(name)}: ${inr(v)}">
+      <i style="background:${other ? 'var(--s-other)' : SERIES[i]}"></i><span>${esc(catInfo(name).emoji || '')} ${esc(name)}</span><b>${shortInr(v)}<em>${Math.round(v / total * 100)}%</em></b></button>`).join('');
+  return chartBox('ch-donut', 'Where your money went', 'This month, by category · tap a row to see the payments',
+    `<div class="donut-wrap"><svg viewBox="0 0 150 150" role="img" aria-label="Spending by category">
+      <circle cx="75" cy="75" r="${R}" fill="none" stroke="var(--line)" stroke-width="${W}"/>${arcs}
+      <text x="75" y="72" text-anchor="middle" style="font-size:17px;font-weight:800;fill:var(--ink)">${shortInr(total)}</text>
+      <text x="75" y="90" text-anchor="middle" style="font-size:11px;fill:var(--ink-2)">spent</text></svg>
+      <div class="dleg">${legend}</div></div>`);
+}
+
+/** Cumulative spending this month vs last month (one axis). */
+function paceChart(month) {
+  const prevM = shiftMonth(month, -1);
+  const dim = daysInMonth(month), today = todayStr();
+  const daily = key => { const d = {}; txs().filter(t => isSpend(t) && t.date.slice(0, 7) === key).forEach(t => { const k = +t.date.slice(8, 10); d[k] = (d[k] || 0) + t.amount; }); return d; };
+  const cum = (d, n) => { let a = 0; return Array.from({ length: n }, (_, i) => (a += d[i + 1] || 0)); };
+  const lastDay = month === monthKey(new Date()) ? +today.slice(8, 10) : dim;
+  const cur = cum(daily(month), lastDay), prev = cum(daily(prevM), daysInMonth(prevM));
+  const budget = cats().filter(c => c.kind === 'Expense').reduce((a, c) => a + (+c.budget || 0), 0);
+  const max = niceMax(Math.max(1, ...cur, ...prev, budget));
+  const W = 340, H = 170, L = 6, Rt = 40, T = 10, B = 22, w = W - L - Rt, h = H - T - B;
+  const x = d => L + (d - 1) / (dim - 1) * w, y = v => T + h - v / max * h;
+  const path = arr => arr.map((v, i) => `${i ? 'L' : 'M'}${x(Math.min(i + 1, dim)).toFixed(1)},${y(v).toFixed(1)}`).join('');
+  const grid = [0, 0.5, 1].map(f => `<line class="${f ? 'gridline' : 'baseline'}" x1="${L}" x2="${L + w}" y1="${y(max * f)}" y2="${y(max * f)}"/><text class="axis" x="${L + w + 4}" y="${y(max * f) + 3}">${shortInr(max * f)}</text>`).join('');
+  const ticks = [1, 8, 15, 22, dim].map(d => `<text class="axis" x="${x(d)}" y="${H - 6}" text-anchor="middle">${d}</text>`).join('');
+  const hits = Array.from({ length: dim }, (_, i) => {
+    const d = i + 1, c = cur[i], p = prev[Math.min(i, prev.length - 1)] || 0;
+    const tip = `${d} ${monthName(month, true).split(' ')[0]}: ${c === undefined ? 'not yet' : inr(c) + ' so far'} · last month by day ${d}: ${inr(p)}`;
+    return `<rect class="hit" x="${(x(d) - w / dim / 2).toFixed(1)}" y="${T}" width="${(w / dim).toFixed(1)}" height="${h}" data-tip="${esc(tip)}"/>`;
+  }).join('');
+  const endDot = cur.length ? `<circle cx="${x(cur.length)}" cy="${y(cur[cur.length - 1])}" r="4" fill="var(--s1)" stroke="var(--card)" stroke-width="2"/>` : '';
+  const budgetLine = budget ? `<line x1="${L}" x2="${L + w}" y1="${y(budget)}" y2="${y(budget)}" stroke="var(--crit)" stroke-width="1" stroke-dasharray="2 3"/><text class="axis" x="${L + 2}" y="${y(budget) - 4}">Budget ${shortInr(budget)}</text>` : '';
+  const sub = prev.length && cur.length ? (() => {
+    const p = prev[Math.min(cur.length, prev.length) - 1] || 0, c = cur[cur.length - 1];
+    if (!p) return 'Running total of spending';
+    const diff = Math.round((c / p - 1) * 100);
+    return `${diff >= 0 ? diff + '% more' : -diff + '% less'} than last month by this day`;
+  })() : 'Running total of spending';
+  return chartBox('ch-pace', 'This month vs last month', sub,
+    `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cumulative spending this month and last month">${grid}${budgetLine}
+      <path d="${path(prev)}" fill="none" stroke="var(--ink-2)" stroke-width="1.5" stroke-dasharray="4 4"/>
+      <path d="${path(cur)}" fill="none" stroke="var(--s1)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>${endDot}${ticks}${hits}</svg>`,
+    `<div class="legend"><span><i style="background:var(--s1)"></i>${esc(monthName(month, true))}</span><span><i class="dash"></i>${esc(monthName(prevM, true))}</span>${budget ? '<span><i class="dash" style="border-color:var(--crit)"></i>Monthly budget</span>' : ''}</div>`);
+}
+
+/** Last 6 months: spent vs income, grouped bars. */
+function sixMonthChart(month) {
+  const keys = Array.from({ length: 6 }, (_, i) => shiftMonth(month, i - 5));
+  const data = keys.map(k => ({ k, spent: sum(txs().filter(t => inPeriod(t, k, 'month') && isSpend(t))), inc: sum(txs().filter(t => inPeriod(t, k, 'month') && isIncome(t))) }));
+  if (!data.some(d => d.spent || d.inc)) return '';
+  const max = niceMax(Math.max(1, ...data.map(d => Math.max(d.spent, d.inc))));
+  const W = 340, H = 170, L = 6, Rt = 40, T = 10, B = 22, w = W - L - Rt, h = H - T - B;
+  const gw = w / 6, bw = Math.min(16, gw / 3);
+  const y = v => T + h - v / max * h;
+  const grid = [0, 0.5, 1].map(f => `<line class="${f ? 'gridline' : 'baseline'}" x1="${L}" x2="${L + w}" y1="${y(max * f)}" y2="${y(max * f)}"/><text class="axis" x="${L + w + 4}" y="${y(max * f) + 3}">${shortInr(max * f)}</text>`).join('');
+  const bar = (x, v, color) => {
+    const top = y(v), hh = T + h - top;
+    if (hh < 0.5) return '';
+    const r = Math.min(4, hh, bw / 2);
+    return `<path d="M${x},${T + h} V${top + r} Q${x},${top} ${x + r},${top} H${x + bw - r} Q${x + bw},${top} ${x + bw},${top + r} V${T + h} Z" fill="${color}"/>`;
+  };
+  const groups = data.map((d, i) => {
+    const cx = L + gw * i + gw / 2;
+    const tip = `${monthName(d.k)}: spent ${inr(d.spent)} · income ${inr(d.inc)}${d.inc ? ' · left ' + (d.inc - d.spent < 0 ? '−' : '') + inr(d.inc - d.spent) : ''}`;
+    return `${bar(cx - bw - 1, d.spent, 'var(--s1)')}${bar(cx + 1, d.inc, 'var(--s2)')}
+      <text class="axis" x="${cx}" y="${H - 6}" text-anchor="middle">${esc(monthName(d.k, true).slice(0, 3))}</text>
+      <rect class="hit" x="${L + gw * i}" y="${T}" width="${gw}" height="${h}" data-tip="${esc(tip)}"/>`;
+  }).join('');
+  return chartBox('ch-6m', 'Last 6 months', 'Spending vs income (salary counted in its salary month)',
+    `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Spending and income for the last six months">${grid}${groups}</svg>`,
+    `<div class="legend"><span><i style="background:var(--s1)"></i>Spent</span><span><i style="background:var(--s2)"></i>Income</span></div>`);
+}
+
 // ------------------------------------------------------------ rendering
 
 function render() {
   $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === state.tab));
-  const titles = { home: 'Expenses', list: 'Payments', reports: 'Reports', settings: 'Settings' };
-  $('#title').textContent = titles[state.tab] || 'Expenses';
+  const titles = { home: 'Dashboard', list: 'Payments', insights: 'Insights', reports: 'Reports', settings: 'Settings' };
+  $('#title').textContent = titles[state.tab] || 'Dashboard';
+  const hr = new Date().getHours();
+  $('#hello').textContent = state.tab === 'home' ? (hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening') + ' 👋' : '';
+  const urgent = state.data ? insights().filter(i => i.w >= 3).length : 0;
+  $('#ins-dot').hidden = !urgent; $('#ins-dot').textContent = urgent;
   const banner = $('#banner');
   const outbox = (load(LS.outbox) || []).length;
   if (!connected()) {
@@ -276,7 +389,7 @@ function render() {
     banner.hidden = false; banner.textContent = `${outbox} entry waiting to sync.`;
   } else banner.hidden = true;
   const v = $('#view');
-  v.innerHTML = ({ home: viewHome, list: viewList, reports: viewReports, settings: viewSettings }[state.tab] || viewHome)();
+  v.innerHTML = ({ home: viewHome, list: viewList, insights: viewInsights, reports: viewReports, settings: viewSettings }[state.tab] || viewHome)();
   bindView(v);
 }
 
@@ -316,38 +429,69 @@ function viewHome() {
   if (!state.data) return '<div class="empty">Connecting to your Google Sheet…<br><span class="small">The first time can take up to 10 seconds. After that the app opens instantly.</span></div>';
   const month = monthKey(new Date());
   const mtx = txs().filter(t => inPeriod(t, month, 'month'));
-  const spent = sum(mtx.filter(isSpend));
-  const today = txs().filter(t => t.date === todayStr());
-  const todaySpend = today.filter(isSpend);
+  const spendList = mtx.filter(isSpend);
+  const spent = sum(spendList), saved = sum(mtx.filter(isSaving)), income = sum(mtx.filter(isIncome));
+  const todaySpend = txs().filter(t => t.date === todayStr() && isSpend(t));
   const budget = cats().filter(c => c.kind === 'Expense').reduce((s, c) => s + (Number(c.budget) || 0), 0);
   const review = txs().filter(t => t.review);
   const unparsed = state.data.unparsed || [];
-  const owed = sum(txs().filter(t => t.getBack === 'Yes'));
-  const recent = sortDesc(txs()).slice(0, 8);
+  const ins = insights();
+  const recent = sortDesc(txs()).slice(0, 5);
+  const left = income - spent - saved;
+  const pct = budget ? spent / budget * 100 : 0;
+  const dim = daysInMonth(month), day = new Date().getDate();
 
   return `
   <section class="card hero">
-    <div class="muted small">Spent in ${esc(monthName(month))}</div>
+    <div class="label">Spent in ${esc(monthName(month))}</div>
     <div class="big num">${inr(spent)}</div>
-    ${budget ? `<div class="meter"><i class="${spent > budget ? 'crit' : spent >= budget * 0.8 ? 'warn' : ''}" style="width:${Math.min(100, spent / budget * 100).toFixed(1)}%"></i></div>
-      <div class="muted small" style="margin-top:4px">${spent > budget ? '▲ Over total budget by ' + inr(spent - budget) : inr(budget - spent) + ' left of ' + inr(budget) + ' budget'}</div>` : ''}
-    <div class="tiles">
-      <div class="tile"><b class="num">${inr(sum(todaySpend))}</b><span>Today · ${todaySpend.length} paid</span></div>
-      <div class="tile"><b class="num">${inr(sum(mtx.filter(isSaving)))}</b><span>MF + RD</span></div>
-      <div class="tile"><b class="num">${inr(sum(mtx.filter(isIncome)))}</b><span>Income</span></div>
+    ${budget ? `<div class="meter"><i class="${pct > 100 ? 'crit' : pct >= 80 ? 'warn' : ''}" style="width:${Math.min(100, pct).toFixed(1)}%"></i></div>
+      <div class="note">${spent > budget ? '▲ ' + inr(spent - budget) + ' over your ' + inr(budget) + ' budget' : inr(budget - spent) + ' left of ' + inr(budget) + ' · ' + (dim - day) + ' days to go'}</div>`
+      : `<div class="note">${day} of ${dim} days · set budgets in ⚙️ Settings to track your limit</div>`}
+    <div class="kpis">
+      <div class="kpi"><b>${shortInr(sum(todaySpend))}</b><span>Today</span></div>
+      <div class="kpi"><b>${shortInr(income)}</b><span>Income</span></div>
+      <div class="kpi"><b>${shortInr(saved)}</b><span>Saved</span></div>
+      <div class="kpi"><b>${left < 0 ? '−' : ''}${shortInr(left)}</b><span>Left</span></div>
     </div>
   </section>
   ${review.length ? `<button class="card action" data-act="review"><span class="pill">${review.length}</span>
-    <span><b>Payments need a category</b><br><span class="muted small">Tap to sort them in a few seconds</span></span><span class="go">›</span></button>` : ''}
+    <span><b>Payments need a category</b><br><span class="muted small">Sort them in a few taps</span></span><span class="go">›</span></button>` : ''}
   ${unparsed.length ? `<button class="card action" data-act="unparsed"><span class="pill">${unparsed.length}</span>
     <span><b>Messages I could not read</b><br><span class="muted small">Check and add them by hand</span></span><span class="go">›</span></button>` : ''}
-  ${owed ? `<button class="card action" data-act="owed"><span style="font-size:22px">🤝</span>
-    <span><b>${inr(owed)} to get back</b><br><span class="muted small">Money you gave or spent for others</span></span><span class="go">›</span></button>` : ''}
-  ${(() => { const ins = insights(); return ins.length ? `<section class="card"><div class="row between"><h2>Insights</h2>${ins.length > 3 ? `<button class="link small" data-act="all-insights">See all ${ins.length}</button>` : ''}</div>${insightRows(ins.slice(0, 3))}</section>` : ''; })()}
-  <section class="card"><h2>Budgets this month</h2>${budgetRows(mtx)}</section>
-  <section class="card"><div class="row between"><h2>Recent</h2><button class="link small" data-tab-go="list">See all</button></div>
-    ${recent.length ? recent.map(txRow).join('') : '<div class="empty">No payments yet. They appear here as your bank SMS arrive.</div>'}
+  ${ins.length ? `<button class="card action" data-tab-go="insights"><span style="font-size:24px">💡</span>
+    <span><b>${ins.length} insight${ins.length > 1 ? 's' : ''}</b><br><span class="muted small">${esc(ins[0].title)}</span></span><span class="go">›</span></button>` : ''}
+  ${spendList.length ? donutChart(spendList) : `<section class="card"><h2>Where your money went</h2><div class="empty">No spending yet this month.</div></section>`}
+  ${paceChart(month)}
+  ${sixMonthChart(month)}
+  ${budget ? `<section class="card"><h2>Budgets</h2>${budgetRows(mtx)}</section>` : ''}
+  <section class="card"><div class="row between"><h2 style="margin:0">Recent payments</h2><button class="link small" style="justify-self:end" data-tab-go="list">See all ›</button></div>
+    ${recent.length ? recent.map(txRow).join('') : '<div class="empty">No payments yet.</div>'}
   </section>`;
+}
+
+function viewInsights() {
+  if (!state.data) return '<div class="empty">Loading…</div>';
+  const ins = insights();
+  const groups = [
+    ['Needs attention', ins.filter(i => i.w >= 3)],
+    ['To do', ins.filter(i => i.w === 2)],
+    ['Good to know', ins.filter(i => i.w <= 1)]
+  ];
+  const label = i => i.drill ? 'See payments' : i.act === 'review' ? 'Sort now' : i.act === 'owed' ? 'See who' : i.open ? 'Open payment' : i.tab === 'settings' ? 'Import statement' : '';
+  const card = i => `<section class="card insight w${i.w}"><div class="ico">${esc(i.icon)}</div><div>
+      <h3>${esc(i.title)}</h3><p>${esc(i.text)}</p>
+      ${label(i) ? `<button class="go-btn" ${i.drill ? `data-drill-cat="${esc(i.drill)}"` : i.act ? `data-act="${esc(i.act)}"` : i.open ? `data-open="${esc(i.open)}"` : `data-tab-go="${esc(i.tab)}"`}>${label(i)} ›</button>` : ''}
+    </div></section>`;
+  return `
+  <div class="ins-summary">
+    <div><b style="color:var(--crit)">${groups[0][1].length}</b><span>Need attention</span></div>
+    <div><b style="color:var(--accent)">${groups[1][1].length}</b><span>To do</span></div>
+    <div><b>${groups[2][1].length}</b><span>Good to know</span></div>
+  </div>
+  ${ins.length ? groups.filter(g => g[1].length).map(([t, l]) => `<div class="sec-title">${t}</div>${l.map(card).join('')}`).join('')
+    : '<div class="card empty">Nothing to flag right now. 🎉<br>Insights appear as your payments come in.</div>'}
+  <p class="muted small" style="margin:18px 6px">Insights are patterns found in your own payments for ${esc(monthName(monthKey(new Date())))}, to help you notice things. They are not financial or tax advice.</p>`;
 }
 
 function filteredList() {
@@ -480,10 +624,7 @@ function viewReports() {
   // savings split
   const savingCats = cats().filter(c => c.kind === 'Saving').map(c => [c, sum(list.filter(t => isSaving(t) && t.category === c.name))]).filter(x => x[1] > 0);
 
-  const ins = state.month === monthKey(new Date()) && state.period === 'month' ? insights() : [];
   return `${periodNav()}
-  ${ins.length ? `<section class="card" id="insights"><h2>Insights this month</h2>${insightRows(ins)}
-    <p class="muted small">Patterns in your own payments, to help you notice things. Not financial or tax advice.</p></section>` : ''}
   <section class="card">
     <div class="tiles" style="margin-top:0;grid-template-columns:1fr 1fr">
       <div class="tile"><b class="num">${inr(spent)}</b><span>Spent</span></div>
@@ -916,6 +1057,14 @@ function bindView(v) {
 }
 
 document.addEventListener('click', e => {
+  const tipEl = e.target.closest('.chart [data-tip]');
+  if (tipEl && !tipEl.closest('[data-drill-cat]')) {
+    const box = tipEl.closest('.chart');
+    $$('.hit.on', box).forEach(h => h.classList.remove('on'));
+    if (tipEl.classList.contains('hit')) tipEl.classList.add('on');
+    const r = $('[data-readout]', box); r.textContent = tipEl.dataset.tip; r.classList.remove('muted');
+    return;
+  }
   const tabBtn = e.target.closest('.tabs [data-tab]');
   if (tabBtn) {
     if (tabBtn.dataset.tab === 'add') { openAdd(); return; }
@@ -944,7 +1093,7 @@ document.addEventListener('click', e => {
 });
 
 function action(a) {
-  if (a === 'all-insights') { state.tab = 'reports'; state.month = monthKey(new Date()); state.period = 'month'; render(); setTimeout(() => $('#insights')?.scrollIntoView({ behavior: 'smooth' }), 50); }
+  if (a === 'all-insights') { state.tab = 'insights'; window.scrollTo(0, 0); render(); }
   else if (a === 'review') openReview();
   else if (a === 'unparsed') openUnparsed();
   else if (a === 'owed') { state.tab = 'reports'; render(); setTimeout(() => $('#people')?.scrollIntoView({ behavior: 'smooth' }), 50); }
@@ -1040,7 +1189,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 }
 if (!connected() && state.data && !state.data.demo) state.data = null;
 if (!connected() && !state.data) state.data = demoData();
-if (['home', 'list', 'reports', 'settings'].includes(location.hash.slice(1))) state.tab = location.hash.slice(1);
+if (['home', 'list', 'insights', 'reports', 'settings'].includes(location.hash.slice(1))) state.tab = location.hash.slice(1);
 render();
 if (location.hash === '#add') openAdd();
 if (location.hash === '#review') openReview();
