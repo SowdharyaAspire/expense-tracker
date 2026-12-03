@@ -255,6 +255,7 @@ function ingestInner_(text, sender, when, source, dateFromText) {
   if (dup) return { status: 'duplicate', id: dup.id };
 
   sheet_(SHEET_TX).appendRow(txToRow_(tx));
+  if (p.balance && tx.bank !== 'Other') setBalance_(tx.bank, tx.account, p.balance, tx.date, tx.time, source);
   var linked = linkOwnTransfer_(tx, recent);
   if (!linked) checkBudget_(tx);
   return { status: 'added', tx: tx };
@@ -288,8 +289,10 @@ function importStatement_(body) {
   // Payments the owner entered by hand (no bank reference): each can match ONE statement row of the same bank,
   // type and amount, dated the same day or one day apart (logged the next morning). Cash entries never match.
   var manual = existing.filter(function (e) {
-    return e.source === 'Manual' && !e.ref && e.bank !== 'Cash' && e.mode !== 'Cash';
+    return e.source !== 'Statement' && !e.ref && e.bank !== 'Cash' && e.mode !== 'Cash';
   });
+  // hand entries: same day or one day apart; bank alerts (card payments post 1-3 days later): up to 3 days
+  var window_ = function (e) { return e.source === 'Manual' ? 1 : 3; };
   var dayNum = function (d) { return Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 864e5; };
   var matched = 0;
   var earlier = {};
@@ -312,7 +315,7 @@ function importStatement_(body) {
     tx.review = c.category === 'Uncategorised' || (tx.type === 'Credit' && c.category === 'Received');
     var sk = stmtKey(tx.date, tx.type, tx.amount, tx.raw);
     var dup = earlier[sk] > 0 || existing.concat(out).some(function (e) {
-      if (e.source === 'Manual') return false;                 // hand entries are matched one-to-one below
+      if (e.source !== 'Statement' && !e.ref) return false;   // no-ref entries are matched one-to-one below                 // hand entries are matched one-to-one below
       if (e.type !== tx.type || Math.abs(e.amount - tx.amount) > 0.001) return false;
       if (tx.ref && e.ref) return e.ref === tx.ref;
       return e.date === tx.date && (!e.account || e.account === tx.account) && e.source !== 'Statement';
@@ -323,13 +326,13 @@ function importStatement_(body) {
       if (e._used || e.type !== tx.type || Math.abs(e.amount - tx.amount) > 0.001) return;
       if (e.bank && e.bank !== bank) return;
       var gap = Math.abs(dayNum(e.date) - dayNum(tx.date));
-      if (gap <= 1 && gap < best) { hand = e; best = gap; }
+      if (gap <= window_(e) && gap < best) { hand = e; best = gap; }
     });
     if (hand) {                                                // keep the owner's category, payee, note, person
       hand._used = true;
       hand.date = tx.date; hand.bank = bank; hand.account = account; hand.ref = tx.ref;
       hand.upi = hand.upi || tx.upi; hand.mode = tx.mode || hand.mode; hand.raw = tx.raw;
-      hand.note = hand.note ? hand.note : 'Matched with ' + bank + ' statement';
+      if (!hand.note && hand.source === 'Manual') hand.note = 'Matched with ' + bank + ' statement';
       sheet_(SHEET_TX).getRange(hand._row, 1, 1, TX_COLS.length).setValues([txToRow_(hand)]);
       matched++;
       return;
@@ -350,6 +353,7 @@ function importStatement_(body) {
     }
     out.push(tx);
   });
+  var check = reconcile_(bank, account, body.summary, existing.concat(out));
   if (out.length) {
     var sh = sheet_(SHEET_TX);
     sh.getRange(sh.getLastRow() + 1, 1, out.length, TX_COLS.length).setValues(out.map(txToRow_));
@@ -357,7 +361,39 @@ function importStatement_(body) {
   }
   log_('Statement', 'imported', bank + ' ' + account + ': ' + added + ' added, ' + dups + ' already there, ' +
        matched + ' matched to hand entries', '');
-  return { status: 'imported', added: added, duplicates: dups, matchedManual: matched };
+  return { status: 'imported', added: added, duplicates: dups, matchedManual: matched, balance: check };
+}
+
+/** Latest known balance per bank (from statements and alerts), kept in the app settings. */
+function setBalance_(bank, account, amount, date, time, source) {
+  var props = PropertiesService.getScriptProperties();
+  var s = readSettings_();
+  s.balances = s.balances || {};
+  var old = s.balances[bank];
+  var stamp = String(date) + ' ' + String(time || '23:59');
+  if (old && String(old.date) + ' ' + String(old.time || '23:59') > stamp) return;   // keep the newer one
+  s.balances[bank] = { amount: Number(amount), date: String(date), time: String(time || ''), account: String(account || ''),
+                       source: source, updated: Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm') };
+  props.setProperty('APP_SETTINGS', JSON.stringify(s));
+}
+
+/**
+ * Statement closing balance vs what the app expected: the previous known balance plus the money in and out the
+ * app has for this bank since then. A difference means payments are missing (or counted twice).
+ */
+function reconcile_(bank, account, summary, allTx) {
+  // summary = { from, to, opening, closing } for the WHOLE statement file, sent with its last chunk.
+  if (!summary || summary.closing === undefined || summary.closing === null) return null;
+  var from = String(summary.from), to = String(summary.to);
+  var appNet = allTx.filter(function (t) {
+    return t.bank === bank && String(t.date) >= from && String(t.date) <= to;
+  }).reduce(function (sum, t) { return sum + (t.type === 'Credit' ? t.amount : -t.amount); }, 0);
+  var opening = Number(summary.opening), closing = Number(summary.closing);
+  var result = { bank: bank, from: from, to: to, opening: opening, statement: closing,
+                 expected: Math.round((opening + appNet) * 100) / 100 };
+  result.difference = Math.round((closing - result.expected) * 100) / 100;
+  setBalance_(bank, account, closing, to, '23:59', 'statement');
+  return result;
 }
 
 /** Keeps the last 300 messages received (any status) in the Log sheet, newest first. */

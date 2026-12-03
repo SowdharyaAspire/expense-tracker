@@ -71,6 +71,13 @@ function detectAmount(text) {
   return 0;
 }
 
+/** Balance after the payment, from 'Avl Bal Rs.12,345.67' / 'Available Balance in your account is Rs. 1,000.00'. */
+function detectBalance(text) {
+  var m = String(text).match(/(?:avl\.?\s*bal(?:ance)?|avbl\.?\s*bal|available\s+balance(?:\s+in\s+your\s+(?:a\/c|account))?)\s*(?:is|:|-)?\s*(?:rs\.?|inr|\u20b9)?\s*:?\s*([\d,]+(?:\.\d{1,2})?)/i);
+  var n = m ? toNumber(m[1]) : 0;
+  return n > 0 ? n : null;
+}
+
 function detectAccount(text) {
   var m = text.match(/(?:a\/c|\bac\b|acct|account|card)(?:\s*no\.?)?(?:\s*ending(?:\s*with)?)?[\s:.]*[x*.]*\s*(\d{3,6})\b/i) ||
     text.match(/\b(?:savings|current|sb)\s*(?:a\/c\s*)?no\.?\s*[x*]+(\d{2,6})\b/i);    // CUB: "Savings No XXXXXXXX42"
@@ -254,7 +261,8 @@ function parseMessage(text, sender) {
   var payee = /olr\s*adj/i.test(t) ? 'FD interest' : (detectPayee(t, type) || upi);
   return {
     ok: true, type: type, amount: amount, payee: payee, upi: upi,
-    mode: detectMode(t), bank: detectBank(t, sender), account: detectAccount(t), ref: detectRef(t)
+    mode: detectMode(t), bank: detectBank(t, sender), account: detectAccount(t), ref: detectRef(t),
+    balance: detectBalance(t)
   };
 }
 
@@ -285,5 +293,5 @@ function categorize(tx, rules, raw) {
 
 if (typeof module !== 'undefined') {
   module.exports = { parseMessage: parseMessage, categorize: categorize, ruleMatches: ruleMatches, detectDate: detectDate, splitMessages: splitMessages, parseNarration: parseNarration, emailCore: emailCore,
-    isBankSender: isBankSender };
+    isBankSender: isBankSender, detectBalance: detectBalance };
 }

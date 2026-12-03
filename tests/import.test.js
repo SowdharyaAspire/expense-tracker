@@ -75,5 +75,16 @@ const row = (o) => Object.assign({ type: 'Debit', narration: 'UPI/DR/61111111111
                       [row({ date: '2026-12-01', amount: 20 })]);
   check(res.duplicates === 1 && res.added === 0, `same ref = duplicate: ${JSON.stringify(res)}`);
 }
+// 6. card payment from a bank email alert (no ref) posts 2 days later in the statement -> matched, not doubled
+{
+  const { res } = run([hand({ date: '2026-12-02', amount: 389, source: 'Email', mode: 'Card', bank: 'ICICI' })],
+                      [row({ date: '2026-12-04', amount: 389, narration: 'VIN/SWIGGY/x' })], 'ICICI');
+  check(res.matchedManual === 1 && res.added === 0, `card alert 2 days earlier should match: ${JSON.stringify(res)}`);
+}
+// 7. a hand entry 2 days off still does not match (only alerts get 3 days)
+{
+  const { res } = run([hand({ date: '2026-12-02', amount: 50 })], [row({ date: '2026-12-04', amount: 50 })]);
+  check(res.matchedManual === 0 && res.added === 1, `hand entry 2 days off must not match: ${JSON.stringify(res)}`);
+}
 console.log(fails ? `${fails} check(s) failed` : 'all import checks pass');
 process.exit(fails ? 1 : 0);
