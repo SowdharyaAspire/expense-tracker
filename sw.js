@@ -1,5 +1,5 @@
 // Keeps the app shell available offline. Bump VERSION when app files change.
-const VERSION = 'et-v22';
+const VERSION = 'et-v23';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'vendor/lightweight-charts.js'];
 
 self.addEventListener('install', e => {
