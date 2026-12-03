@@ -1,0 +1,11 @@
+{
+  "name": "expense-tracker",
+  "private": true,
+  "scripts": {
+    "test": "node tests/parser.test.js && node tests/import.test.js && node tests/recurring.test.js",
+    "e2e": "playwright test --config tests/e2e/playwright.config.js"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2"
+  }
+}

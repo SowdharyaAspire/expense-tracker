@@ -1,0 +1,27 @@
+name: QA
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Unit tests (parser, statement import, auto-debits)
+        run: npm test
+      - run: npx playwright install --with-deps chromium webkit
+      - name: End-to-end tests (iPhone Safari, Android Chrome, dark mode; made-up data only)
+        run: npm run e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
