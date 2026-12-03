@@ -1029,15 +1029,15 @@ async function importFile(file) {
     $('#imp-go', el).addEventListener('click', async () => {
       if (!connected()) { toast('Connect your Google Sheet first'); return; }
       const btn = $('#imp-go', el); btn.disabled = true;
-      let added = 0, dups = 0;
+      let added = 0, dups = 0, matched = 0;
       try {
         for (let i = 0; i < rows.length; i += 150) {
           btn.textContent = `Importing ${Math.min(i + 150, rows.length)} of ${rows.length}…`;
           const j = await api('import', { bank, account, rows: rows.slice(i, i + 150) });
-          added += j.added || 0; dups += j.duplicates || 0;
+          added += j.added || 0; dups += j.duplicates || 0; matched += j.matchedManual || 0;
         }
         closeSheet();
-        toast(`Added ${added}, skipped ${dups} already logged`);
+        toast(`Added ${added} new` + (matched ? `, matched ${matched} you entered by hand` : '') + `, skipped ${dups} already logged`);
         refresh(true);
       } catch (e) { btn.disabled = false; btn.textContent = 'Try again'; toast('Import failed: ' + e.message); }
     });
