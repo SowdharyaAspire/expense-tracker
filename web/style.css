@@ -363,3 +363,9 @@ tr.tot td { font-weight: 700; border-top: 2px solid var(--base); }
 #ch-flow .readout { min-height: 40px; }
 .yaxis { margin-top: 4px; }
 .chart .hscroll svg { width: auto; height: auto; }
+
+.stats .stat-btn { border: 0; background: var(--card-2); border-radius: 14px; padding: 9px 10px; min-width: 0; text-align: left; color: inherit; }
+.stats .stat-btn span { display: flex; align-items: center; gap: 1px; font-size: 11px; color: var(--ink-2); font-weight: 600; white-space: nowrap; }
+.stats .stat-btn .ic { width: 12px; height: 12px; }
+.stats .stat-btn b { display: block; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.flowrow small { font-size: 12px; font-weight: 400; }
