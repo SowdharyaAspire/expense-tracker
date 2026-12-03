@@ -117,7 +117,8 @@ function monthInPeriod(m, key, period) {
   if (period === 'fy') return fyOf(m + '-01') === fyOf(key + '-01');
   return m === key;
 }
-function inBankPeriod(t, key = state.month, period = state.period) { return monthInPeriod(t.date.slice(0, 7), key, period); }
+// One rule everywhere: salary on the last working day counts for the next month (Payments, Reports, Home, Insights).
+function inBankPeriod(t, key = state.month, period = state.period) { return monthInPeriod(effMonth(t), key, period); }
 function inPeriod(t, key = state.month, period = state.period) { return monthInPeriod(effMonth(t), key, period); }
 /** Period name for card headings; the current month says how far it has got. */
 function periodTitle() {
@@ -826,7 +827,6 @@ const EMPTY_FILTERS = () => ({ q: '', type: '', category: '', bank: '', mode: ''
 function filteredList() {
   const f = state.filters;
   const q = (f.q || '').trim().toLowerCase();
-  // Payments = the bank's view: each entry in the month (or year) of its actual date, no salary-month shift
   return sortDesc(txs().filter(t => (f.day ? t.date === f.day : inBankPeriod(t))
     && (f.transfers || f.category || !isOwnMove(t))
     && (!f.type || (f.type === 'review' ? t.review : t.type === f.type))
@@ -989,19 +989,19 @@ function viewReports() {
     ${payees.map(([p, o]) => `<tr><td>${esc(p)}<div class="muted small">${esc(o.cat)}</div></td><td class="r">${o.n}</td><td class="r"><b>${inr(o.v)}</b></td></tr>`).join('')}</table>` : '<div class="empty">Nothing yet.</div>'}
   </section>
 
-  <div class="sec-title">Bank view · same as Payments and your statements</div>
+  <div class="sec-title">Bank view · same as Payments</div>
   <section class="card"><div class="card-head"><div><h2>By bank account</h2><div class="card-sub">${esc(periodTitle())}</div></div></div>
     <table><tr><th>Bank</th><th class="r">Money in</th><th class="r">Money out</th><th class="r">Net</th></tr>
     ${banks.map(([b, o]) => `<tr data-drill-bank="${esc(b)}"><td>${esc(b)}<div class="muted small">${o.n} entries</div></td><td class="r in">${inr(o.inn)}</td><td class="r">${inr(o.out)}</td><td class="r ${o.inn - o.out < 0 ? 'neg' : ''}"><b>${o.inn - o.out < 0 ? '−' : '+'}${inr(o.inn - o.out)}</b></td></tr>`).join('')}
     <tr class="tot"><td>All banks</td><td class="r in">${inr(sum(bankList.filter(t => t.type === 'Credit')))}</td><td class="r">${inr(sum(bankList.filter(t => t.type === 'Debit')))}</td><td class="r"><b>${inr(sum(bankList.filter(t => t.type === 'Credit')) - sum(bankList.filter(t => t.type === 'Debit')))}</b></td></tr></table>
-    <p class="muted small">Every credit and debit by the date the bank recorded it, including transfers between your accounts, so it matches your bank statements and the Payments page. Tap a bank to see its payments.</p>
+    <p class="muted small">Every credit and debit, including transfers between your accounts, same as the Payments page. Salary paid on the last working day counts for the next month. Tap a bank to see its payments.</p>
   </section>
 
   <section class="card"><div class="card-head"><div><h2>By payment mode</h2><div class="card-sub">${esc(periodTitle())}</div></div></div>
     <table><tr><th>Mode</th><th class="r">Entries</th><th class="r">Money out</th><th class="r">Money in</th></tr>
     ${group('mode', bankList).map(([m, o]) => `<tr><td>${esc(m)}</td><td class="r">${o.n}</td><td class="r">${inr(o.out)}</td><td class="r in">${inr(o.inn)}</td></tr>`).join('')}
     <tr class="tot"><td>Total</td><td class="r">${bankList.length}</td><td class="r">${inr(sum(bankList.filter(t => t.type === 'Debit')))}</td><td class="r in">${inr(sum(bankList.filter(t => t.type === 'Credit')))}</td></tr></table>
-    <p class="muted small">Every entry in ${esc(periodLabel())}, by the bank's date, same as Payments. Use Month / Year / FY / All time at the top to change the period.</p>
+    <p class="muted small">Every entry in ${esc(periodLabel())}, same as Payments. Use Month / Year / FY / All time at the top to change the period.</p>
   </section>
 
   ${taxCard()}
