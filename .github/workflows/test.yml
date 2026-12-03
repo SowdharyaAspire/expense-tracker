@@ -2,6 +2,9 @@ name: QA
 on:
   push:
   pull_request:
+  schedule:
+    - cron: '30 3 * * *'     # every day 09:00 IST (outside the owner's 13:00-22:00 quiet hours)
+  workflow_dispatch:
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -25,3 +28,16 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 7
+      # Telegram only when something fails (same bot as the other projects; sending does not read its inbox)
+      - name: Tell the owner on Telegram
+        if: failure()
+        env:
+          TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WHY: ${{ github.event_name == 'schedule' && 'daily check' || 'after a change' }}
+        run: |
+          if [ -z "$TOKEN" ] || [ -z "$CHAT" ]; then echo "Telegram secrets not set"; exit 0; fi
+          curl -s -o /dev/null -w "telegram %{http_code}\n" "https://api.telegram.org/bot${TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${CHAT}" \
+            --data-urlencode "text=🧪 Expense tracker QA FAILED (${WHY}). Some app check did not pass. Report: ${RUN}"
