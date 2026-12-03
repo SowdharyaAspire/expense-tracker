@@ -355,3 +355,11 @@ tr.tot td { font-weight: 700; border-top: 2px solid var(--base); }
 .seg.full button { flex: 1; }
 .periodnav .monthnav { margin: 8px 0 6px; justify-content: space-between; }
 .periodnav .monthnav strong { flex: 1; text-align: center; }
+
+/* home: where the income went (stacked monthly bars) */
+.hscroll { overflow-x: auto; scrollbar-width: none; margin: 0 -4px; -webkit-overflow-scrolling: touch; }
+.hscroll::-webkit-scrollbar { display: none; }
+.hscroll svg { display: block; max-width: none; }
+#ch-flow .readout { min-height: 40px; }
+.yaxis { margin-top: 4px; }
+.chart .hscroll svg { width: auto; height: auto; }

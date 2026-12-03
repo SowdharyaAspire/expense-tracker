@@ -417,6 +417,60 @@ function paceChart(month) {
     `<div class="legend"><span><i style="background:var(--s1)"></i>${esc(monthName(month, true))}</span><span><i class="dash"></i>${esc(monthName(prevM, true))}</span>${budget ? '<span><i class="dash dot"></i>Monthly budget</span>' : ''}</div>`);
 }
 
+// ------------------------------------------------------------ where the income went, per month (Home)
+// Stacked bars: Spent, Saved, Loans (net given/repaid), Left over; a tick marks the month's income.
+// One axis (rupees). Fixed series colours. Tap a month for its numbers. Months follow the salary rule (effMonth).
+function monthFlow(m) {
+  const l = txs().filter(t => effMonth(t) === m);
+  const income = sum(l.filter(isIncome)), spent = sum(l.filter(isSpend)), saved = sum(l.filter(isSaving));
+  const loansNet = sum(l.filter(isLoanOut)) - sum(l.filter(isLoanIn));
+  const loans = Math.max(0, loansNet), back = Math.max(0, -loansNet);
+  const left = income + back - spent - saved - loans;
+  return { m, income, spent, saved, loans, back, left };
+}
+const FLOW = [['spent', 'Spent', 'var(--s1)'], ['saved', 'Saved', 'var(--s3)'], ['loans', 'Loans', 'var(--s7)'], ['left', 'Left over', 'var(--s6)']];
+
+function incomeFlowChart() {
+  const first = txs().map(t => effMonth(t)).sort()[0];
+  if (!first) return '';
+  const now = monthKey(new Date());
+  const months = [];
+  for (let m = first; m <= now; m = shiftMonth(m, 1)) months.push(m);
+  const data = months.map(monthFlow);
+  const top = niceMax(Math.max(1, ...data.map(d => Math.max(d.income + d.back, d.spent + d.saved + d.loans + Math.max(0, d.left)))));
+  const step = 58, bw = 30, H = 190, T = 10, B = 24, h = H - T - B, L = Math.max(4, (320 - months.length * step) / 2), W = Math.max(320, L + months.length * step + 6);
+  const y = v => T + h - v / top * h;
+  const grid = [0, 0.5, 1].map(f => `<line class="${f ? 'gridline' : 'baseline'}" x1="0" x2="${W}" y1="${y(top * f).toFixed(1)}" y2="${y(top * f).toFixed(1)}"/>`).join('');
+  const bars = data.map((d, i) => {
+    const x = L + i * step + (step - bw) / 2;
+    let acc = 0;
+    const parts = FLOW.map(([k, , c]) => [Math.max(0, d[k]), c]).filter(([v]) => v > 0);
+    const segs = parts.map(([v, c], j) => {
+      const y0 = y(acc), y1 = y(acc + v); acc += v;
+      const hh = Math.max(0, y0 - y1 - (j < parts.length - 1 ? 2 : 0));   // 2px surface gap between segments
+      if (hh < 0.5) return '';
+      const isTop = j === parts.length - 1, r = isTop ? Math.min(4, hh, bw / 2) : 0;
+      return isTop
+        ? `<path d="M${x},${(y1 + hh).toFixed(1)} V${(y1 + r).toFixed(1)} Q${x},${y1.toFixed(1)} ${x + r},${y1.toFixed(1)} H${x + bw - r} Q${x + bw},${y1.toFixed(1)} ${x + bw},${(y1 + r).toFixed(1)} V${(y1 + hh).toFixed(1)} Z" fill="${c}"/>`
+        : `<rect x="${x}" y="${(y0 - hh).toFixed(1)}" width="${bw}" height="${hh.toFixed(1)}" fill="${c}"/>`;
+    }).join('');
+    const tick = d.income ? `<line x1="${x - 5}" x2="${x + bw + 5}" y1="${y(d.income).toFixed(1)}" y2="${y(d.income).toFixed(1)}" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"/>` : '';
+    const name = new Date(+d.m.slice(0, 4), +d.m.slice(5, 7) - 1, 1).toLocaleDateString('en-IN', { month: 'short' });
+    const tip = `${monthName(d.m)}${d.m === now ? ' (so far)' : ''}: income ${inr(d.income)}${d.back ? ' + loans back ' + inr(d.back) : ''} · spent ${inr(d.spent)} · saved ${inr(d.saved)}`
+      + (d.loans ? ` · loans ${inr(d.loans)}` : '') + (d.left >= 0 ? ` · left over ${inr(d.left)}` : ` · ${inr(-d.left)} more than income, paid from your bank balance`);
+    return `${segs}${tick}<text class="axis" x="${x + bw / 2}" y="${H - 7}" text-anchor="middle">${name}${d.m.slice(5) === '01' || i === 0 ? ' ' + d.m.slice(2, 4) : ''}</text>
+      <rect class="hit" x="${L + i * step}" y="${T}" width="${step}" height="${h}" data-tip="${esc(tip)}"/>`;
+  }).join('');
+  const cur = data[data.length - 1];
+  const sub = cur.income ? `${monthName(now).split(' ')[0]} so far: ${cur.left >= 0 ? inr(cur.left) + ' of income left over' : inr(-cur.left) + ' more than income'}` : 'Spent, saved and lent, against each month\'s income';
+  return `<section class="card chart" id="ch-flow"><div class="card-head"><div><h2>Where your income went</h2><div class="card-sub">${esc(sub)}</div></div></div>
+    <div class="readout muted" data-readout>Tap a month to see its numbers</div>
+    <div class="hscroll"><svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Monthly income, spending, savings, loans and left over">${grid}${bars}</svg></div>
+    <div class="legend">${FLOW.map(([, n, c]) => `<span><i style="background:${c}"></i>${n}</span>`).join('')}<span><i class="line" style="background:var(--ink)"></i>Income</span></div>
+    <div class="yaxis muted small">Scale: top line ${shortInr(top)} · swipe for older months</div>
+  </section>`;
+}
+
 // ------------------------------------------------------------ bank balances
 // Latest statement (or alert) balance per bank + every payment the app has for that bank after it.
 function bankBalances() {
@@ -703,6 +757,7 @@ function render() {
   v.innerHTML = ({ home: viewHome, list: viewList, insights: viewInsights, reports: viewReports, settings: viewSettings }[state.tab] || viewHome)();
   v.classList.remove('fade'); void v.offsetWidth; v.classList.add('fade');
   bindView(v);
+  $$('.hscroll', v).forEach(h => { h.scrollLeft = h.scrollWidth; });
   if ($('#tv')) mountSpendChart();
 }
 
@@ -773,7 +828,7 @@ function viewHome() {
   ${unparsed.length ? `<button class="card action" data-act="unparsed"><span class="pill">${unparsed.length}</span>
     <span><b>Messages I could not read</b><br><span class="muted small">Check and add them by hand</span></span>${ic('right', 'go')}</button>` : ''}
 
-  ${spendChartCard()}
+  ${incomeFlowChart()}
 
   ${plan.rows.length ? `<section class="card"><div class="card-head"><div><h2>Budgets</h2><div class="card-sub">Automatic, from your last ${plan.months} month${plan.months > 1 ? 's' : ''}</div></div>
     <button class="link small" data-tab-go="insights">All ${ic('right')}</button></div>${budgetRows(mtx, 4)}</section>` : ''}
@@ -807,6 +862,8 @@ function viewInsights() {
   </div>
   ${ins.length ? groups.filter(g => g[1].length).map(([t, l]) => `<div class="sec-title">${t}</div>${l.map(card).join('')}`).join('')
     : '<div class="card empty">Nothing to flag right now. 🎉<br>Insights appear as your payments come in.</div>'}
+  <div class="sec-title">Trends</div>
+  ${spendChartCard()}
   <div class="sec-title">This month</div>
   ${donutChart(mtx.filter(isSpend)) || '<section class="card empty">No spending yet this month.</section>'}
   ${paceChart(month)}
