@@ -5,7 +5,15 @@ const LS = { settings: 'et-settings', data: 'et-data', outbox: 'et-outbox' };
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const MODES = ['UPI', 'Card', 'Cash', 'Auto-debit', 'NEFT', 'IMPS', 'ATM', 'Other'];
-const BANKS = ['ICICI', 'SBI', 'CUB', 'Cash', 'Other'];
+const DEFAULT_ACCOUNTS = [{ bank: 'ICICI', account: '' }, { bank: 'SBI', account: '' }, { bank: 'CUB', account: '' }];
+/** The owner's bank accounts (Settings → Bank accounts); falls back to the banks seen in the data. */
+function accounts() {
+  const a = state.data?.settings?.accounts;
+  if (a && a.length) return a;
+  const seen = [...new Set((state.data?.transactions || []).map(t => t.bank).filter(b => b && b !== 'Cash' && b !== 'Other'))];
+  return seen.length ? seen.map(bank => ({ bank, account: '' })) : DEFAULT_ACCOUNTS;
+}
+function bankNames() { return [...new Set(accounts().map(a => a.bank))]; }
 
 // Deductions (old tax regime). newAct = section in the Income-tax Act, 2025 (in force from 1 Apr 2026), where confirmed.
 // Limits are the usual yearly caps; check current rules or a tax advisor before filing.
@@ -376,12 +384,12 @@ function paceChart(month) {
 
 // ------------------------------------------------------------ bank balances
 // Latest statement (or alert) balance per bank + every payment the app has for that bank after it.
-const BANK_ORDER = ['ICICI', 'SBI', 'CUB', 'Axis'];
 function bankBalances() {
+  const BANK_ORDER = bankNames();
   const b = state.data?.settings?.balances || {};
   return Object.entries(b).map(([bank, x]) => {
     // after the statement day, plus same-day entries the statement did not contain (alerts / hand entries with no bank ref)
-    const after = txs().filter(t => t.bank === bank && (t.date > x.date || (t.date === x.date && t.source !== 'Statement' && !t.ref)));
+    const after = txs().filter(t => t.bank === bank && (t.date > x.date || (x.source !== 'manual' && t.date === x.date && t.source !== 'Statement' && !t.ref)));
     const amount = Number(x.amount) + after.reduce((a, t) => a + (t.type === 'Credit' ? t.amount : -t.amount), 0);
     return { bank, amount, asOf: x.date, after: after.length };
   }).sort((a, b) => (BANK_ORDER.indexOf(a.bank) + 9) % 9 - (BANK_ORDER.indexOf(b.bank) + 9) % 9);
@@ -477,26 +485,48 @@ function timeStr(t) {
   const d = new Date(t * 1000); return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate());
 }
 
+// Series on the chart. Spent = bars; the rest are lines on the same rupee axis. Colours follow the series (fixed slots).
+// Tap a legend entry to show or hide it (remembered while the app is open).
+const isLoanOut = t => t.type === 'Debit' && /loan/i.test(t.category);
+const isLoanIn = t => t.type === 'Credit' && /loan/i.test(t.category);
+const CHART_LINES = [
+  { id: 'avg', name: '7-day average', color: '--ink-2', dayOnly: true },
+  { id: 'income', name: 'Income', color: '--s2', test: isIncome },
+  { id: 'saved', name: 'Saved', color: '--s3', test: isSaving },
+  { id: 'loanOut', name: 'Loan given / repaid', color: '--s7', test: isLoanOut },
+  { id: 'loanIn', name: 'Loan received', color: '--s5', test: isLoanIn }
+];
+function lineOn(id, tf) {
+  const key = tf + ':' + id;
+  if (state.tvShow && key in state.tvShow) return state.tvShow[key];
+  return tf === 'day' ? id === 'avg' : id !== 'avg';   // days: just the average (daily savings/loans are spiky)
+}
+
 function chartSeries(tf) {
-  const spend = txs().filter(isSpend), inc = txs().filter(isIncome);
   const dates = txs().map(t => t.date).sort();
-  if (!dates.length) return { bars: [], line: [], lineName: '' };
+  if (!dates.length) return { bars: [], lines: [] };
+  let keyOf, times;
   if (tf === 'day') {
-    const by = {};
-    spend.forEach(t => { by[t.date] = (by[t.date] || 0) + t.amount; });
-    const bars = [];
-    for (let d = dates[0], end = todayStr(); d <= end; d = shiftDate(d, 1)) bars.push({ time: d, value: Math.round(by[d] || 0) });
-    let run = 0;
-    const line = bars.map((p, i) => { run += p.value - (i >= 7 ? bars[i - 7].value : 0); return { time: p.time, value: Math.round(run / Math.min(i + 1, 7)) }; });
-    return { bars, line, lineName: '7-day average' };
+    keyOf = t => t.date;
+    times = [];
+    for (let d = dates[0], end = todayStr(); d <= end; d = shiftDate(d, 1)) times.push(d);
+  } else {
+    keyOf = tf === 'month' ? (t => effMonth(t)) : (t => fyOf(effMonth(t) + '-01'));
+    const timeOf = tf === 'month' ? (k => k + '-01') : (k => k.slice(0, 4) + '-04-01');
+    const keys = [...new Set(txs().map(keyOf))].filter(k => tf !== 'month' || k <= monthKey(new Date())).sort();
+    times = keys.map(timeOf);
+    const back = new Map(keys.map((k, i) => [k, times[i]]));
+    const inner = keyOf; keyOf = t => back.get(inner(t));
   }
-  const keyOf = tf === 'month' ? (t => effMonth(t)) : (t => fyOf(effMonth(t) + '-01'));
-  const timeOf = tf === 'month' ? (k => k + '-01') : (k => k.slice(0, 4) + '-04-01');
-  const s = {}, i = {};
-  spend.forEach(t => { const k = keyOf(t); s[k] = (s[k] || 0) + t.amount; });
-  inc.forEach(t => { const k = keyOf(t); i[k] = (i[k] || 0) + t.amount; });
-  const keys = [...new Set(txs().map(keyOf))].filter(k => tf !== 'month' || k <= monthKey(new Date())).sort();
-  return { bars: keys.map(k => ({ time: timeOf(k), value: Math.round(s[k] || 0) })), line: keys.map(k => ({ time: timeOf(k), value: Math.round(i[k] || 0) })), lineName: 'Income' };
+  const total = test => { const m = {}; txs().filter(test).forEach(t => { const k = keyOf(t); if (k) m[k] = (m[k] || 0) + t.amount; }); return times.map(time => ({ time, value: Math.round(m[time] || 0) })); };
+  const bars = total(isSpend);
+  const lines = CHART_LINES.filter(l => tf === 'day' || !l.dayOnly).map(l => {
+    let data;
+    if (l.id === 'avg') { let run = 0; data = bars.map((p, i) => { run += p.value - (i >= 7 ? bars[i - 7].value : 0); return { time: p.time, value: Math.round(run / Math.min(i + 1, 7)) }; }); }
+    else data = total(l.test);
+    return Object.assign({}, l, { data });
+  }).filter(l => l.id === 'avg' || l.data.some(p => p.value));      // hide series with nothing in them
+  return { bars, lines };
 }
 
 function loadLWC() {
@@ -547,9 +577,12 @@ async function mountSpendChart() {
   });
   const bars = chart.addHistogramSeries({ color: v('--s1'), priceFormat: { type: 'custom', formatter: shortInr, minMove: 1 }, priceLineVisible: false, lastValueVisible: false });
   bars.setData(data.bars);
-  const line = chart.addLineSeries({ color: tf === 'day' ? v('--ink-2') : v('--s2'), lineWidth: 2, lineStyle: tf === 'day' ? LWC.LineStyle.Solid : LWC.LineStyle.Solid,
-    priceLineVisible: false, lastValueVisible: false, crosshairMarkerRadius: 4, pointMarkersVisible: tf !== 'day', priceFormat: { type: 'custom', formatter: shortInr, minMove: 1 } });
-  line.setData(data.line);
+  const lineSeries = data.lines.map(l => {
+    const ser = chart.addLineSeries({ color: v(l.color), lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerRadius: 4,
+      pointMarkersVisible: tf !== 'day' && l.id !== 'avg', visible: lineOn(l.id, tf), priceFormat: { type: 'custom', formatter: shortInr, minMove: 1 } });
+    ser.setData(l.data);
+    return ser;
+  });
   const plan = budgetPlan();
   if (tf === 'month' && plan.total) bars.createPriceLine({ price: plan.total, color: v('--ink-2'), lineWidth: 1, lineStyle: LWC.LineStyle.Dotted, axisLabelVisible: true, title: 'Budget' });
 
@@ -561,13 +594,28 @@ async function mountSpendChart() {
   else if (keep) ts.setVisibleLogicalRange(keep);
   else { const show = tf === 'day' ? 31 : tf === 'month' ? 12 : 4; ts.setVisibleLogicalRange({ from: n - show - 0.5, to: n - 0.5 }); }
 
-  $('#tv-legend').innerHTML = `<span><i style="background:${v('--s1')}"></i>Spent</span><span><i class="${tf === 'day' ? 'line' : 'line'}" style="background:${tf === 'day' ? v('--ink-2') : v('--s2')}"></i>${esc(data.lineName)}</span>${tf === 'month' && plan.total ? '<span><i class="dash dot"></i>Budget</span>' : ''}`;
-  const byTime = new Map(data.bars.map((p, i) => [p.time, [p.value, data.line[i].value]]));
+  const legend = () => {
+    $('#tv-legend').innerHTML = `<span><i style="background:${v('--s1')}"></i>Spent</span>` + data.lines.map(l =>
+      `<button class="lg ${lineOn(l.id, tf) ? 'on' : ''}" data-line="${l.id}" aria-pressed="${lineOn(l.id, tf)}"><i class="line" style="background:${v(l.color)}"></i>${esc(l.name)}</button>`).join('') +
+      (tf === 'month' && plan.total ? '<span><i class="dash dot"></i>Budget</span>' : '');
+  };
+  legend();
+  $('#tv-legend').onclick = e => {
+    const btn = e.target.closest('[data-line]'); if (!btn) return;
+    const i = data.lines.findIndex(l => l.id === btn.dataset.line);
+    const on = !lineOn(btn.dataset.line, tf);
+    state.tvShow = Object.assign({}, state.tvShow, { [tf + ':' + btn.dataset.line]: on });
+    lineSeries[i].applyOptions({ visible: on });
+    legend(); read(state.tvSel && state.tvSel.tf === tf ? state.tvSel.s : data.bars[n - 1].time);
+  };
+  const idx = new Map(data.bars.map((p, i) => [p.time, i]));
   const read = s => {
-    const [spent, other] = byTime.get(s) || [0, 0];
+    const i = idx.get(s); if (i === undefined) return;
     state.tvSel = { tf, s };
-    $('#tv-read').innerHTML = `<b class="num">${inr(spent)}</b> <span class="muted">spent · ${esc(tvLabel(tf, s))}${tf === 'day' ? '' : ' · income ' + inr(other)}</span>
-      ${tf !== 'fy' ? `<button class="mini" data-act="tv-go">Payments ${ic('right')}</button>` : ''}`;
+    const extra = data.lines.filter(l => l.id !== 'avg' && lineOn(l.id, tf) && l.data[i].value)
+      .map(l => `<span class="rv"><i style="background:${v(l.color)}"></i>${esc(l.name)} ${inr(l.data[i].value)}</span>`).join('');
+    $('#tv-read').innerHTML = `<b class="num">${inr(data.bars[i].value)}</b> <span class="muted">spent · ${esc(tvLabel(tf, s))}</span>
+      ${tf !== 'fy' ? `<button class="mini" data-act="tv-go">Payments ${ic('right')}</button>` : ''}${extra ? `<span class="rvs">${extra}</span>` : ''}`;
   };
   read(data.bars[n - 1].time);
   chart.subscribeCrosshairMove(p => { if (p.time) read(timeStr(p.time)); });
@@ -770,7 +818,7 @@ function viewList() {
   const list = filteredList();
   const byDay = {};
   list.forEach(t => { (byDay[t.date] = byDay[t.date] || []).push(t); });
-  const usedBanks = BANK_ORDER.concat(['Cash']).filter(b => txs().some(t => t.bank === b));
+  const usedBanks = bankNames().concat(['Cash']).filter(b => txs().some(t => t.bank === b));
   const chip = (key, val, label) => `<button class="fchip ${f[key] === val ? 'on' : ''}" data-chip="${key}:${esc(val)}">${label}</button>`;
   const more = ['category', 'mode', 'person'].filter(k => f[k]).length;
   const out = sum(list.filter(t => t.type === 'Debit' && kindOf(t) !== 'Transfer')), inn = sum(list.filter(t => t.type === 'Credit' && kindOf(t) !== 'Transfer'));
@@ -928,6 +976,22 @@ function viewSettings() {
     <button class="btn" data-act="connect">Save and test</button>
     ${state.data?.sheetUrl ? `<a class="btn ghost" style="text-align:center;text-decoration:none" href="${esc(state.data.sheetUrl)}" target="_blank" rel="noopener">Open my Google Sheet</a>` : ''}
   </section>
+  <section class="card"><h2>Bank accounts</h2>
+    <p class="muted small">Your accounts appear in the + form, filters, statement import and the balance cards.
+      The balance is what the bank shows now; statements and alerts keep it up to date after that.</p>
+    ${accounts().map(a => {
+      const b = (state.data?.settings?.balances || {})[a.bank];
+      return `<div class="acct-row"><span class="b-ico" style="--c:var(--s1)">${ic('bank')}</span>
+        <span class="b-mid"><b>${esc(a.bank)}</b>${a.account ? ' · ' + esc(a.account) : ''}<br><span class="muted small">${b ? 'Balance ' + inr(b.amount) + ' on ' + esc(dayLabel(b.date)) + ' (' + esc(b.source === 'manual' ? 'typed' : b.source || 'statement') + ')' : 'No balance yet'}</span></span>
+        <button class="link small" data-acct-bal="${esc(a.bank)}">Balance</button><button class="link small danger-link" data-acct-del="${esc(a.bank)}">Remove</button></div>`;
+    }).join('')}
+    <div class="grid2" style="margin-top:6px">
+      <label class="field"><span>Bank name</span><input id="acct-bank" placeholder="e.g. HDFC" autocapitalize="characters"></label>
+      <label class="field"><span>Last digits (optional)</span><input id="acct-no" inputmode="numeric" placeholder="e.g. 4321"></label>
+    </div>
+    <label class="field"><span>Balance now (optional)</span><input id="acct-amt" inputmode="decimal" placeholder="₹ as shown in the bank app"></label>
+    <button class="btn ghost" data-act="acct-add">Add bank account</button>
+  </section>
   <section class="card"><h2>Tax regime</h2>
     <p class="muted small">Used only to word the tax card and insights. Ask your employer if unsure.</p>
     <div class="seg" style="display:flex"><button style="flex:1" data-regime="new" class="${taxRegime() === 'new' ? 'on' : ''}">New regime</button><button style="flex:1" data-regime="old" class="${taxRegime() === 'old' ? 'on' : ''}">Old regime</button></div>
@@ -943,8 +1007,8 @@ function viewSettings() {
     <p class="muted small">Download the statement from net banking as <b>Excel or CSV</b> (not PDF) and pick the file here.
       Payments already logged are skipped, so overlapping dates are fine.</p>
     <div class="grid2">
-      <label class="field"><span>Bank</span><select id="imp-bank">${['ICICI', 'SBI', 'CUB', 'Other'].map(b => `<option>${b}</option>`).join('')}</select></label>
-      <label class="field"><span>Account last digits</span><input id="imp-acct" inputmode="numeric" placeholder="e.g. 546" value="${esc(commonAccount('ICICI'))}"></label>
+      <label class="field"><span>Bank</span><select id="imp-bank">${bankNames().concat(['Other']).map(b => `<option>${esc(b)}</option>`).join('')}</select></label>
+      <label class="field"><span>Account last digits</span><input id="imp-acct" inputmode="numeric" placeholder="e.g. 546" value="${esc(commonAccount(bankNames()[0]))}"></label>
     </div>
     <label class="field"><span>Statement file</span><input id="imp-file" type="file" accept=".csv,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
   </section>
@@ -1013,7 +1077,7 @@ function txForm(t, mode) {
     <label class="field"><span>Date</span><input id="f-date" type="date" value="${esc(t.date)}"></label>
     <label class="field"><span>Time</span><input id="f-time" type="time" value="${esc(t.time)}"></label>
     <label class="field"><span>Mode</span><select id="f-mode">${MODES.map(m => `<option ${m === t.mode ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
-    <label class="field"><span>Bank</span><select id="f-bank">${[...new Set([...BANKS, t.bank].filter(Boolean))].map(b => `<option ${b === t.bank ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></label>
+    <label class="field"><span>Bank</span><select id="f-bank">${[...new Set([...bankNames(), 'Cash', 'Other', t.bank].filter(Boolean))].map(b => `<option ${b === t.bank ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></label>
   </div>
   <label class="field"><span>Tax section</span><select id="f-tax">
     <option value="">${catInfo(t.category).tax ? 'Category default (' + esc(catInfo(t.category).tax) + ')' : 'None (category default)'}</option>
@@ -1094,7 +1158,7 @@ function openTx(id) {
 }
 
 function openAdd(prefill) {
-  const t = Object.assign({ type: 'Debit', amount: '', payee: '', category: '', person: '', getBack: '', date: todayStr(), time: nowTime(), mode: 'UPI', bank: 'ICICI', note: '' }, prefill);
+  const t = Object.assign({ type: 'Debit', amount: '', payee: '', category: '', person: '', getBack: '', date: todayStr(), time: nowTime(), mode: 'UPI', bank: bankNames()[0] || 'Cash', note: '' }, prefill);
   openSheet('Add payment', txForm(t, 'add'), el => bindTxForm(el, t, 'add', closeSheet));
 }
 
@@ -1144,6 +1208,8 @@ function downloadCsv(list, name) {
 // ------------------------------------------------------------ statement import
 
 function commonAccount(bank) {
+  const own = accounts().find(a => a.bank === bank && a.account);
+  if (own) return own.account;
   const n = {};
   txs().filter(t => t.bank === bank && t.account).forEach(t => { n[t.account] = (n[t.account] || 0) + 1; });
   return Object.keys(n).sort((a, b) => n[b] - n[a])[0] || '';
@@ -1315,7 +1381,7 @@ document.addEventListener('click', e => {
   if (e.target.closest('#sheet') && !e.target.closest('.sheet-card')) { closeSheet(); return; }
   if (e.target.closest('#sheet')) return;
 
-  const el = e.target.closest('[data-open],[data-act],[data-shift],[data-period],[data-drill-cat],[data-drill-person],[data-drill-bank],[data-tab-go],[data-regime],[data-tf],[data-chip]');
+  const el = e.target.closest('[data-open],[data-act],[data-shift],[data-period],[data-drill-cat],[data-drill-person],[data-drill-bank],[data-tab-go],[data-regime],[data-tf],[data-chip],[data-acct-del],[data-acct-bal]');
   if (!el) return;
   const d = el.dataset;
   if (d.open) openTx(d.open);
@@ -1336,7 +1402,34 @@ document.addEventListener('click', e => {
   } else if (d.drillBank) { state.filters = { q: '', type: '', category: '', bank: d.drillBank, mode: '', person: '', day: '' }; state.month = monthKey(new Date()); state.period = 'month'; state.tab = 'list'; window.scrollTo(0, 0); render(); }
   else if (d.drillCat) { state.filters = { q: '', type: '', category: d.drillCat, bank: '', mode: '', person: '', day: '' }; state.tab = 'list'; window.scrollTo(0, 0); render(); }
   else if (d.drillPerson) { state.filters = { q: '', type: '', category: '', bank: '', mode: '', person: d.drillPerson, day: '' }; state.period = 'year'; state.tab = 'list'; render(); }
-  else if (d.regime) {
+  else if (d.acctDel) {
+    const bank = d.acctDel;
+    if (!confirm(`Remove ${bank} from your bank accounts? Its past payments stay; only the account and its balance card go.`)) return;
+    const list = accounts().filter(x => x.bank !== bank);
+    mutate('settings', { settings: { accounts: list, removeBalance: bank } }, () => {
+      const st = state.data.settings = Object.assign({}, state.data.settings, { accounts: list });
+      if (st.balances) { st.balances = Object.assign({}, st.balances); delete st.balances[bank]; }
+    });
+    toast('Removed ' + bank);
+  } else if (d.acctBal) {
+    const bank = d.acctBal, acct = accounts().find(x => x.bank === bank) || {};
+    openSheet('Balance · ' + bank, `<p class="muted small">Type the balance the bank app shows right now. Payments dated after today are counted on top of it.
+      Importing a statement later replaces it with the statement's closing balance.</p>
+      <label class="field"><input class="amount-input num" id="bal-amt" inputmode="decimal" placeholder="₹0"></label>
+      <button class="btn" id="bal-save">Save balance</button>`, el => {
+      $('#bal-save', el).addEventListener('click', () => {
+        const amt = parseFloat($('#bal-amt', el).value.replace(/[₹,\s]/g, ''));
+        if (!isFinite(amt)) { toast('Enter the balance'); return; }
+        // the bank's balance already includes today's payments, so only entries dated after today are added on top
+        const balance = { bank, amount: amt, date: todayStr(), account: acct.account || '' };
+        mutate('settings', { settings: { balance } }, () => {
+          const st = state.data.settings = Object.assign({}, state.data.settings);
+          st.balances = Object.assign({}, st.balances, { [bank]: Object.assign({ source: 'manual' }, balance) });
+        });
+        closeSheet(); toast(bank + ' balance saved');
+      });
+    });
+  } else if (d.regime) {
     mutate('settings', { settings: { taxRegime: d.regime } }, () => { state.data.settings = Object.assign({}, state.data.settings, { taxRegime: d.regime }); });
     toast(d.regime === 'new' ? 'New tax regime' : 'Old tax regime');
   }
@@ -1370,6 +1463,21 @@ function action(a) {
     const day = Math.max(0, Math.min(31, parseInt($('#set-salary-day').value, 10) || 0));
     mutate('settings', { settings: { salaryDay: day } }, () => { state.data.settings = Object.assign({}, state.data.settings, { salaryDay: day }); });
     toast(day ? `Salary from day ${day} counts for next month` : 'Salary month off');
+  } else if (a === 'acct-add') {
+    const bank = $('#acct-bank').value.replace(/[^A-Za-z0-9 &.-]/g, '').trim().slice(0, 20);
+    const account = $('#acct-no').value.replace(/\D/g, '').slice(-4);
+    const amt = parseFloat($('#acct-amt').value.replace(/[₹,\s]/g, ''));
+    if (!bank) { toast('Enter the bank name'); return; }
+    if (['cash', 'other'].includes(bank.toLowerCase())) { toast('Pick a bank name, not Cash or Other'); return; }
+    if (accounts().some(x => x.bank.toLowerCase() === bank.toLowerCase())) { toast(bank + ' is already in the list'); return; }
+    const list = accounts().concat([{ bank, account }]);
+    const changes = { accounts: list };
+    if (isFinite(amt)) changes.balance = { bank, amount: amt, date: todayStr(), account };
+    mutate('settings', { settings: changes }, () => {
+      const st = state.data.settings = Object.assign({}, state.data.settings, { accounts: list });
+      if (changes.balance) st.balances = Object.assign({}, st.balances, { [bank]: Object.assign({ source: 'manual' }, changes.balance) });
+    });
+    toast('Added ' + bank);
   } else if (a === 'cat-add') {
     $('#cat-rows').insertAdjacentHTML('beforeend', catEditRow({ name: '', kind: 'Expense', budget: 0, emoji: '📦' }));
   } else if (a === 'cat-save') {

@@ -605,6 +605,19 @@ function saveSettings_(changes) {
   if (changes.salaryDay !== undefined) s.salaryDay = Math.max(0, Math.min(31, Number(changes.salaryDay) || 0));
   if (changes.taxRegime === 'new' || changes.taxRegime === 'old') s.taxRegime = changes.taxRegime;
   if (changes.cashRent !== undefined) s.cashRent = changes.cashRent;   // {maxDay, min, max} or null to switch off
+  if (Object.prototype.toString.call(changes.accounts) === '[object Array]') {
+    // [{bank, account}] - the owner's bank accounts (names shown in the app; last digits match alerts/statements)
+    s.accounts = changes.accounts.map(function (a) {
+      return { bank: String(a.bank || '').replace(/[^A-Za-z0-9 &.-]/g, '').trim().slice(0, 20), account: String(a.account || '').replace(/\D/g, '').slice(-4) };
+    }).filter(function (a) { return a.bank && a.bank !== 'Cash' && a.bank !== 'Other'; }).slice(0, 15);
+  }
+  if (changes.balance && changes.balance.bank) {
+    // balance typed by the owner (e.g. a new account with no statement yet); counts from the end of that day
+    s.balances = s.balances || {};
+    s.balances[String(changes.balance.bank)] = { amount: Number(changes.balance.amount) || 0, date: String(changes.balance.date), time: '23:59',
+      account: String(changes.balance.account || ''), source: 'manual', updated: Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm') };
+  }
+  if (changes.removeBalance) { s.balances = s.balances || {}; delete s.balances[String(changes.removeBalance)]; }
   PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(s));
   return { status: 'saved', settings: s };
 }
