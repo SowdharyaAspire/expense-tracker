@@ -193,7 +193,7 @@ main.fade { animation: fade 0.22s ease-out; }
 .fchip { flex: none; display: inline-flex; align-items: center; gap: 5px; border: 0; background: var(--card); box-shadow: var(--ring); border-radius: 18px; padding: 7px 13px; font-size: 14px; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
 .fchip .ic { width: 15px; height: 15px; }
 .fchip.on { background: var(--ink); color: var(--page); box-shadow: none; }
-.sumstrip { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin: 6px 0 4px; }
+.sumstrip { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0 4px; }
 .sumstrip div { background: var(--card); box-shadow: var(--shadow), var(--ring); border-radius: 16px; padding: 10px 13px; }
 .sumstrip span { display: block; font-size: 12px; color: var(--ink-2); font-weight: 600; }
 .sumstrip b { font-size: 17px; letter-spacing: -0.01em; }
@@ -330,3 +330,7 @@ tr[data-drill-person], tr[data-drill-cat] { cursor: pointer; }
 .acct-row:first-of-type { border-top: 0; }
 .acct-row .b-ico .ic { width: 18px; height: 18px; color: var(--s1); }
 .danger-link { color: var(--crit); margin-left: 10px; }
+
+.sumstrip em { display: block; font-style: normal; font-size: 11.5px; color: var(--ink-2); margin-top: 3px; line-height: 1.35; }
+.active-filters { margin-top: 6px; align-items: center; }
+.note-line { margin: 8px 6px 0; }

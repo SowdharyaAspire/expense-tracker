@@ -34,7 +34,7 @@ const state = {
   tab: 'home',
   month: monthKey(new Date()),
   period: 'month',
-  filters: { q: '', type: '', category: '', bank: '', mode: '', person: '', day: '' },
+  filters: { q: '', type: '', category: '', bank: '', mode: '', person: '', day: '', transfers: false },
   tf: 'day',
   data: load(LS.data) || null,
   settings: load(LS.settings) || {},
@@ -785,16 +785,21 @@ function viewInsights() {
   <p class="muted small foot">Insights are patterns found in your own payments, to help you notice things. They are not financial or tax advice.</p>`;
 }
 
+/** Money moved between your own accounts (own transfers, FD closures, MF redemptions). Loans are NOT own money moving. */
+function isOwnMove(t) { return kindOf(t) === 'Transfer' && !/loan/i.test(t.category); }
+const EMPTY_FILTERS = () => ({ q: '', type: '', category: '', bank: '', mode: '', person: '', day: '', transfers: false });
+
 function filteredList() {
   const f = state.filters;
-  const q = f.q.trim().toLowerCase();
+  const q = (f.q || '').trim().toLowerCase();
   return sortDesc(txs().filter(t => (f.day ? t.date === f.day : inPeriod(t))
-    && (!f.type || t.type === f.type || (f.type === 'review' && t.review))
+    && (f.transfers || f.category || !isOwnMove(t))
+    && (!f.type || (f.type === 'review' ? t.review : t.type === f.type))
     && (!f.category || t.category === f.category)
     && (!f.bank || t.bank === f.bank)
     && (!f.mode || t.mode === f.mode)
     && (!f.person || t.person === f.person)
-    && (!q || [t.payee, t.note, t.person, t.upi, t.category, String(t.amount)].join(' ').toLowerCase().includes(q))));
+    && (!q || [t.payee, t.note, t.person, t.upi, t.category, t.bank, t.mode, String(t.amount)].join(' ').toLowerCase().includes(q))));
 }
 
 function periodNav() {
@@ -815,42 +820,62 @@ function options(list, sel, all) {
 function viewList() {
   if (!state.data) return '<div class="empty">Loading…</div>';
   const f = state.filters;
-  const list = filteredList();
-  const byDay = {};
-  list.forEach(t => { (byDay[t.date] = byDay[t.date] || []).push(t); });
   const usedBanks = bankNames().concat(['Cash']).filter(b => txs().some(t => t.bank === b));
   const chip = (key, val, label) => `<button class="fchip ${f[key] === val ? 'on' : ''}" data-chip="${key}:${esc(val)}">${label}</button>`;
-  const more = ['category', 'mode', 'person'].filter(k => f[k]).length;
-  const out = sum(list.filter(t => t.type === 'Debit' && kindOf(t) !== 'Transfer')), inn = sum(list.filter(t => t.type === 'Credit' && kindOf(t) !== 'Transfer'));
-  const dayTotal = l => { const net = sum(l.filter(t => t.type === 'Credit' && kindOf(t) !== 'Transfer')) - sum(l.filter(t => t.type === 'Debit' && kindOf(t) !== 'Transfer')); return net === 0 ? '' : (net > 0 ? '+' : '−') + inr(net); };
   const fullDay = d => { const [Y, M, D] = d.split('-').map(Number); return new Date(Y, M - 1, D).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }); };
+  const active = [
+    f.category && ['category', catInfo(f.category).emoji + ' ' + f.category],
+    f.mode && ['mode', f.mode],
+    f.person && ['person', f.person]
+  ].filter(Boolean);
   return `
   <div class="list-top">
-    <label class="searchbox">${ic('search')}<input type="search" placeholder="Search payee, note, amount" value="${esc(f.q)}" data-filter="q"></label>
+    <label class="searchbox">${ic('search')}<input type="search" placeholder="Search payee, note, amount" value="${esc(f.q)}" data-search enterkeyhint="search"></label>
     ${f.day ? `<div class="monthnav"><strong>${esc(fullDay(f.day))}</strong><button class="fchip on" data-act="clear-day">Whole month ${ic('x')}</button></div>` : periodNav()}
     <div class="chiprow">
       ${chip('type', '', 'All')}${chip('type', 'Debit', 'Money out')}${chip('type', 'Credit', 'Money in')}${txs().some(t => t.review) ? chip('type', 'review', 'Needs category') : ''}
       <span class="sep"></span>${usedBanks.map(b => chip('bank', b, b)).join('')}
-      <button class="fchip ${more ? 'on' : ''}" data-act="filters">${ic('sliders')} More${more ? ' · ' + more : ''}</button>
+      <span class="sep"></span><button class="fchip ${f.transfers ? 'on' : ''}" data-act="toggle-transfers">${ic('repeat')} Own transfers</button>
+      <button class="fchip" data-act="filters">${ic('sliders')} More</button>
     </div>
+    ${active.length ? `<div class="chiprow active-filters">${active.map(([k, l]) => `<button class="fchip on" data-clear="${k}">${esc(l)} ${ic('x')}</button>`).join('')}
+      <button class="link small" data-act="clear-filters">Clear all</button></div>` : ''}
   </div>
+  <div id="list-body">${listBody()}</div>`;
+}
+
+/** Totals and rows for the current filters. The totals always add up exactly to the rows shown. */
+function listBody() {
+  const f = state.filters;
+  const list = filteredList();
+  const out = list.filter(t => t.type === 'Debit'), inn = list.filter(t => t.type === 'Credit');
+  const part = (l, test) => sum(l.filter(test));
+  const outParts = [['Spent', part(out, isSpend)], ['Saved', part(out, isSaving)], ['Loans', part(out, isLoanOut)], ['Own transfers', part(out, isOwnMove)]].filter(x => x[1]);
+  const inParts = [['Income', part(inn, isIncome)], ['Loans back', part(inn, isLoanIn)], ['Own transfers', part(inn, isOwnMove)]].filter(x => x[1]);
+  const byDay = {};
+  list.forEach(t => { (byDay[t.date] = byDay[t.date] || []).push(t); });
+  const net = l => sum(l.filter(t => t.type === 'Credit')) - sum(l.filter(t => t.type === 'Debit'));
+  const fullDay = d => { const [Y, M, D] = d.split('-').map(Number); return new Date(Y, M - 1, D).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }); };
+  const hiddenMoves = !f.transfers && !f.category ? txs().filter(t => (f.day ? t.date === f.day : inPeriod(t)) && isOwnMove(t)).length : 0;
+  return `
   <div class="sumstrip">
-    <div><span>Money out</span><b class="num">${inr(out)}</b></div>
-    <div><span>Money in</span><b class="num in">${inr(inn)}</b></div>
-    <div><span>Entries</span><b class="num">${list.length}</b></div>
+    <div><span>Money out · ${out.length}</span><b class="num">${inr(sum(out))}</b>${outParts.length > 1 ? `<em>${outParts.map(([n, v]) => `${n} ${shortInr(v)}`).join(' · ')}</em>` : ''}</div>
+    <div><span>Money in · ${inn.length}</span><b class="num in">${inr(sum(inn))}</b>${inParts.length > 1 ? `<em>${inParts.map(([n, v]) => `${n} ${shortInr(v)}`).join(' · ')}</em>` : ''}</div>
   </div>
-  ${Object.keys(byDay).length ? Object.entries(byDay).map(([d, l]) => `
-    <div class="day-head"><span><b>${esc(dayLabel(d))}</b>${['Today', 'Yesterday'].includes(dayLabel(d)) ? ' · ' + esc(fullDay(d)) : ''}</span><span class="num">${dayTotal(l)}</span></div>
-    <div class="card list-card">${l.map(txRow).join('')}</div>`).join('') : '<div class="card empty">Nothing here for these filters.</div>'}
-  ${list.length ? `<button class="btn ghost" data-act="csv">Export these ${list.length} (CSV)</button>` : ''}
-  <p class="muted small foot">Transfers between your own accounts are shown faded and left out of the totals.</p>`;
+  ${hiddenMoves ? `<p class="muted small note-line">${hiddenMoves} transfer${hiddenMoves > 1 ? 's' : ''} between your own accounts hidden · <button class="link small" data-act="toggle-transfers">Show</button></p>` : ''}
+  ${Object.keys(byDay).length ? Object.entries(byDay).map(([d, l]) => {
+    const n = net(l);
+    return `<div class="day-head"><span><b>${esc(dayLabel(d))}</b>${['Today', 'Yesterday'].includes(dayLabel(d)) ? ' · ' + esc(fullDay(d)) : ''}</span><span class="num ${n > 0 ? 'in' : ''}">${n ? (n > 0 ? '+' : '−') + inr(n) : ''}</span></div>
+    <div class="card list-card">${l.map(txRow).join('')}</div>`;
+  }).join('') : '<div class="card empty">Nothing here for these filters.</div>'}
+  ${list.length ? `<button class="btn ghost" data-act="csv">Export these ${list.length} (CSV)</button>` : ''}`;
 }
 
 function openFilters() {
   const f = state.filters;
   openSheet('Filters', `
     <label class="field"><span>Category</span><select id="ff-category">${options(cats().map(c => [c.name, c.emoji + ' ' + c.name]), f.category, 'Any category')}</select></label>
-    <label class="field"><span>Payment mode</span><select id="ff-mode">${options(MODES, f.mode, 'Any mode')}</select></label>
+    <label class="field"><span>Payment mode</span><select id="ff-mode">${options([...new Set(txs().map(t => t.mode).filter(Boolean))].sort(), f.mode, 'Any mode')}</select></label>
     ${persons().length ? `<label class="field"><span>Person</span><select id="ff-person">${options(persons(), f.person, 'Anyone')}</select></label>` : ''}
     <button class="btn" id="ff-apply">Show payments</button>
     <button class="btn ghost" id="ff-clear">Clear all filters</button>`, el => {
@@ -858,7 +883,7 @@ function openFilters() {
       f.category = $('#ff-category', el).value; f.mode = $('#ff-mode', el).value; f.person = $('#ff-person', el)?.value || '';
       closeSheet(); render();
     });
-    $('#ff-clear', el).addEventListener('click', () => { state.filters = { q: '', type: '', category: '', bank: '', mode: '', person: '', day: '' }; closeSheet(); render(); });
+    $('#ff-clear', el).addEventListener('click', () => { state.filters = EMPTY_FILTERS(); closeSheet(); render(); });
   });
 }
 
@@ -1355,13 +1380,12 @@ async function importFile(file) {
 function bindView(v) {
   $('#imp-file', v)?.addEventListener('change', e => { const f = e.target.files[0]; if (f) importFile(f); e.target.value = ''; });
   $('#imp-bank', v)?.addEventListener('change', e => { $('#imp-acct').value = commonAccount(e.target.value); });
-  $$('[data-filter]', v).forEach(inp => inp.addEventListener(inp.tagName === 'INPUT' ? 'input' : 'change', () => {
-    state.filters[inp.dataset.filter] = inp.value;
-    if (inp.tagName === 'INPUT') {
-      clearTimeout(bindView.t);
-      bindView.t = setTimeout(() => { const pos = inp.selectionStart; render(); const n = $('[data-filter="q"]'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }, 250);
-    } else render();
-  }));
+  const search = $('[data-search]', v);
+  if (search) search.addEventListener('input', () => {
+    state.filters.q = search.value;
+    clearTimeout(bindView.t);
+    bindView.t = setTimeout(() => { const body = $('#list-body'); if (body) body.innerHTML = listBody(); }, 200);
+  });
 }
 
 document.addEventListener('click', e => {
@@ -1381,12 +1405,13 @@ document.addEventListener('click', e => {
   if (e.target.closest('#sheet') && !e.target.closest('.sheet-card')) { closeSheet(); return; }
   if (e.target.closest('#sheet')) return;
 
-  const el = e.target.closest('[data-open],[data-act],[data-shift],[data-period],[data-drill-cat],[data-drill-person],[data-drill-bank],[data-tab-go],[data-regime],[data-tf],[data-chip],[data-acct-del],[data-acct-bal]');
+  const el = e.target.closest('[data-open],[data-act],[data-shift],[data-period],[data-drill-cat],[data-drill-person],[data-drill-bank],[data-tab-go],[data-regime],[data-tf],[data-chip],[data-acct-del],[data-acct-bal],[data-clear]');
   if (!el) return;
   const d = el.dataset;
   if (d.open) openTx(d.open);
   else if (d.tabGo) { state.tab = d.tabGo; window.scrollTo(0, 0); render(); }
   else if (d.shift) {
+    state.filters.day = '';
     state.month = state.period === 'year' ? (Number(state.month.slice(0, 4)) + Number(d.shift)) + state.month.slice(4) : shiftMonth(state.month, Number(d.shift));
     state.selectedBar = null; render();
   } else if (d.period) { state.period = d.period; state.selectedBar = null; render(); }
@@ -1399,9 +1424,10 @@ document.addEventListener('click', e => {
   } else if (d.chip) {
     const [k, val] = [d.chip.slice(0, d.chip.indexOf(':')), d.chip.slice(d.chip.indexOf(':') + 1)];
     state.filters[k] = state.filters[k] === val && val ? '' : val; render();
-  } else if (d.drillBank) { state.filters = { q: '', type: '', category: '', bank: d.drillBank, mode: '', person: '', day: '' }; state.month = monthKey(new Date()); state.period = 'month'; state.tab = 'list'; window.scrollTo(0, 0); render(); }
-  else if (d.drillCat) { state.filters = { q: '', type: '', category: d.drillCat, bank: '', mode: '', person: '', day: '' }; state.tab = 'list'; window.scrollTo(0, 0); render(); }
-  else if (d.drillPerson) { state.filters = { q: '', type: '', category: '', bank: '', mode: '', person: d.drillPerson, day: '' }; state.period = 'year'; state.tab = 'list'; render(); }
+  } else if (d.clear) { state.filters[d.clear] = ''; render(); }
+  else if (d.drillBank) { state.filters = Object.assign(EMPTY_FILTERS(), { bank: d.drillBank }); state.month = monthKey(new Date()); state.period = 'month'; state.tab = 'list'; window.scrollTo(0, 0); render(); }
+  else if (d.drillCat) { state.filters = Object.assign(EMPTY_FILTERS(), { category: d.drillCat }); state.tab = 'list'; window.scrollTo(0, 0); render(); }
+  else if (d.drillPerson) { state.filters = Object.assign(EMPTY_FILTERS(), { person: d.drillPerson }); state.period = 'year'; state.tab = 'list'; render(); }
   else if (d.acctDel) {
     const bank = d.acctDel;
     if (!confirm(`Remove ${bank} from your bank accounts? Its past payments stay; only the account and its balance card go.`)) return;
@@ -1440,10 +1466,12 @@ function action(a) {
   if (a === 'all-insights') { state.tab = 'insights'; window.scrollTo(0, 0); render(); }
   else if (a === 'review') openReview();
   else if (a === 'filters') openFilters();
+  else if (a === 'toggle-transfers') { state.filters.transfers = !state.filters.transfers; render(); }
+  else if (a === 'clear-filters') { state.filters = Object.assign(EMPTY_FILTERS(), { q: state.filters.q }); render(); }
   else if (a === 'clear-day') { state.filters.day = ''; render(); }
   else if (a === 'tv-go' && state.tvSel) {
     const { tf, s } = state.tvSel;
-    state.filters = { q: '', type: '', category: '', bank: '', mode: '', person: '', day: tf === 'day' ? s : '' };
+    state.filters = Object.assign(EMPTY_FILTERS(), { day: tf === 'day' ? s : '' });
     state.month = s.slice(0, 7); state.period = 'month'; state.tab = 'list'; window.scrollTo(0, 0); render();
   }
   else if (a === 'unparsed') openUnparsed();
