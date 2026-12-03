@@ -110,12 +110,18 @@ function effMonth(t) {
   return m;
 }
 /** Bank view: the month/year of the date the bank recorded (Payments, bank and mode tables). Matches the statements. */
-function inBankPeriod(t, key = state.month, period = state.period) {
-  return period === 'year' ? t.date.slice(0, 4) === key.slice(0, 4) : t.date.slice(0, 7) === key;
+/** Does month m ('YYYY-MM') fall in the chosen period? month | year (Jan-Dec) | fy (Apr-Mar) | all */
+function monthInPeriod(m, key, period) {
+  if (period === 'all') return true;
+  if (period === 'year') return m.slice(0, 4) === key.slice(0, 4);
+  if (period === 'fy') return fyOf(m + '-01') === fyOf(key + '-01');
+  return m === key;
 }
-function inPeriod(t, key = state.month, period = state.period) {
-  const m = effMonth(t);
-  return period === 'year' ? m.slice(0, 4) === key.slice(0, 4) : m === key;
+function inBankPeriod(t, key = state.month, period = state.period) { return monthInPeriod(t.date.slice(0, 7), key, period); }
+function inPeriod(t, key = state.month, period = state.period) { return monthInPeriod(effMonth(t), key, period); }
+function periodLabel() {
+  return state.period === 'all' ? 'All time' : state.period === 'year' ? state.month.slice(0, 4)
+    : state.period === 'fy' ? 'FY ' + fyOf(state.month + '-01') + ' (Apr–Mar)' : monthName(state.month);
 }
 function sortDesc(list) { return [...list].sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time)); }
 function persons() { return [...new Set(txs().map(t => t.person).filter(Boolean))].sort(); }
@@ -827,11 +833,12 @@ function filteredList() {
 }
 
 function periodNav() {
-  const label = state.period === 'year' ? state.month.slice(0, 4) : monthName(state.month);
-  return `<div class="monthnav"><button class="round" data-shift="-1" aria-label="Previous">${ic('left')}</button>
-    <strong>${esc(label)}</strong>
-    <span class="seg sm"><button data-period="month" class="${state.period === 'month' ? 'on' : ''}">Month</button><button data-period="year" class="${state.period === 'year' ? 'on' : ''}">Year</button></span>
-    <button class="round" data-shift="1" aria-label="Next">${ic('right')}</button></div>`;
+  const all = state.period === 'all';
+  return `<div class="periodnav">
+    <div class="seg sm full">${[['month', 'Month'], ['year', 'Year'], ['fy', 'FY'], ['all', 'All time']].map(([k, l]) => `<button data-period="${k}" class="${state.period === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="monthnav">${all ? '' : `<button class="round" data-shift="-1" aria-label="Previous">${ic('left')}</button>`}
+    <strong>${esc(periodLabel())}</strong>
+    ${all ? '' : `<button class="round" data-shift="1" aria-label="Next">${ic('right')}</button>`}</div></div>`;
 }
 
 function options(list, sel, all) {
@@ -989,7 +996,7 @@ function viewReports() {
     <table><tr><th>Mode</th><th class="r">Entries</th><th class="r">Money out</th><th class="r">Money in</th></tr>
     ${group('mode', bankList).map(([m, o]) => `<tr><td>${esc(m)}</td><td class="r">${o.n}</td><td class="r">${inr(o.out)}</td><td class="r in">${inr(o.inn)}</td></tr>`).join('')}
     <tr class="tot"><td>Total</td><td class="r">${bankList.length}</td><td class="r">${inr(sum(bankList.filter(t => t.type === 'Debit')))}</td><td class="r in">${inr(sum(bankList.filter(t => t.type === 'Credit')))}</td></tr></table>
-    <p class="muted small">Every entry in ${esc(state.period === 'year' ? state.month.slice(0, 4) : monthName(state.month))}, by the bank's date, same as Payments. Switch to Year to see the whole year.</p>
+    <p class="muted small">Every entry in ${esc(periodLabel())}, by the bank's date, same as Payments. Use Month / Year / FY / All time at the top to change the period.</p>
   </section>
 
   ${taxCard()}
@@ -1451,7 +1458,7 @@ document.addEventListener('click', e => {
   else if (d.tabGo) { state.tab = d.tabGo; window.scrollTo(0, 0); render(); }
   else if (d.shift) {
     state.filters.day = '';
-    state.month = state.period === 'year' ? (Number(state.month.slice(0, 4)) + Number(d.shift)) + state.month.slice(4) : shiftMonth(state.month, Number(d.shift));
+    state.month = ['year', 'fy'].includes(state.period) ? shiftMonth(state.month, 12 * Number(d.shift)) : state.period === 'all' ? state.month : shiftMonth(state.month, Number(d.shift));
     state.selectedBar = null; render();
   } else if (d.period) { state.period = d.period; state.selectedBar = null; render(); }
   else if (d.tf) {
@@ -1466,7 +1473,7 @@ document.addEventListener('click', e => {
   } else if (d.clear) { state.filters[d.clear] = ''; render(); }
   else if (d.drillBank) { state.filters = Object.assign(EMPTY_FILTERS(), { bank: d.drillBank }); if (state.tab === 'home') { state.month = monthKey(new Date()); state.period = 'month'; } state.tab = 'list'; window.scrollTo(0, 0); render(); }
   else if (d.drillCat) { state.filters = Object.assign(EMPTY_FILTERS(), { category: d.drillCat }); state.tab = 'list'; window.scrollTo(0, 0); render(); }
-  else if (d.drillPerson) { state.filters = Object.assign(EMPTY_FILTERS(), { person: d.drillPerson }); state.period = 'year'; state.tab = 'list'; render(); }
+  else if (d.drillPerson) { state.filters = Object.assign(EMPTY_FILTERS(), { person: d.drillPerson }); state.period = 'all'; state.tab = 'list'; render(); }
   else if (d.acctDel) {
     const bank = d.acctDel;
     if (!confirm(`Remove ${bank} from your bank accounts? Its past payments stay; only the account and its balance card go.`)) return;
@@ -1516,7 +1523,7 @@ function action(a) {
   else if (a === 'unparsed') openUnparsed();
   else if (a === 'owed') { state.tab = 'reports'; render(); setTimeout(() => $('#people')?.scrollIntoView({ behavior: 'smooth' }), 50); }
   else if (a === 'sync') refresh();
-  else if (a === 'csv') downloadCsv(filteredList(), `payments-${state.period === 'year' ? state.month.slice(0, 4) : state.month}.csv`);
+  else if (a === 'csv') downloadCsv(filteredList(), `payments-${periodLabel().replace(/[^A-Za-z0-9-]+/g, '-')}.csv`);
   else if (a === 'csv-all') downloadCsv(sortDesc(txs()), 'all-payments.csv');
   else if (a === 'csv-tax') { const fy = fyOf(state.month + '-01'); downloadCsv(sortDesc(txs().filter(t => fyOf(t.date) === fy && taxOf(t))), `tax-payments-FY${fy}.csv`); }
   else if (a === 'connect') {
