@@ -285,6 +285,13 @@ function importStatement_(body) {
   var stmtKey = function (date, type, amount, raw) {
     return [date, type, Number(amount).toFixed(2), String(raw || '').replace(/\s+/g, '').toLowerCase().slice(0, 80)].join('|');
   };
+  // Payments the owner entered by hand (no bank reference): each can match ONE statement row of the same bank,
+  // type and amount, dated the same day or one day apart (logged the next morning). Cash entries never match.
+  var manual = existing.filter(function (e) {
+    return e.source === 'Manual' && !e.ref && e.bank !== 'Cash' && e.mode !== 'Cash';
+  });
+  var dayNum = function (d) { return Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 864e5; };
+  var matched = 0;
   var earlier = {};
   existing.forEach(function (e) {
     if (e.source === 'Statement') { var k = stmtKey(e.date, e.type, e.amount, e.raw); earlier[k] = (earlier[k] || 0) + 1; }
@@ -305,11 +312,28 @@ function importStatement_(body) {
     tx.review = c.category === 'Uncategorised' || (tx.type === 'Credit' && c.category === 'Received');
     var sk = stmtKey(tx.date, tx.type, tx.amount, tx.raw);
     var dup = earlier[sk] > 0 || existing.concat(out).some(function (e) {
+      if (e.source === 'Manual') return false;                 // hand entries are matched one-to-one below
       if (e.type !== tx.type || Math.abs(e.amount - tx.amount) > 0.001) return false;
       if (tx.ref && e.ref) return e.ref === tx.ref;
       return e.date === tx.date && (!e.account || e.account === tx.account) && e.source !== 'Statement';
     });
     if (dup) { if (earlier[sk] > 0) earlier[sk]--; dups++; return; }
+    var hand = null, best = 9;
+    manual.forEach(function (e) {
+      if (e._used || e.type !== tx.type || Math.abs(e.amount - tx.amount) > 0.001) return;
+      if (e.bank && e.bank !== bank) return;
+      var gap = Math.abs(dayNum(e.date) - dayNum(tx.date));
+      if (gap <= 1 && gap < best) { hand = e; best = gap; }
+    });
+    if (hand) {                                                // keep the owner's category, payee, note, person
+      hand._used = true;
+      hand.date = tx.date; hand.bank = bank; hand.account = account; hand.ref = tx.ref;
+      hand.upi = hand.upi || tx.upi; hand.mode = tx.mode || hand.mode; hand.raw = tx.raw;
+      hand.note = hand.note ? hand.note : 'Matched with ' + bank + ' statement';
+      sheet_(SHEET_TX).getRange(hand._row, 1, 1, TX_COLS.length).setValues([txToRow_(hand)]);
+      matched++;
+      return;
+    }
     // Own transfer: the other side (opposite type, same amount and UPI ref) is already logged from another account.
     if (tx.ref) {
       var other = existing.filter(function (e) {
@@ -331,8 +355,9 @@ function importStatement_(body) {
     sh.getRange(sh.getLastRow() + 1, 1, out.length, TX_COLS.length).setValues(out.map(txToRow_));
     added = out.length;
   }
-  log_('Statement', 'imported', bank + ' ' + account + ': ' + added + ' added, ' + dups + ' already there', '');
-  return { status: 'imported', added: added, duplicates: dups };
+  log_('Statement', 'imported', bank + ' ' + account + ': ' + added + ' added, ' + dups + ' already there, ' +
+       matched + ' matched to hand entries', '');
+  return { status: 'imported', added: added, duplicates: dups, matchedManual: matched };
 }
 
 /** Keeps the last 300 messages received (any status) in the Log sheet, newest first. */
