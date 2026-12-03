@@ -207,6 +207,22 @@ async function mutate(action, payload, applyLocal) {
 function daysInMonth(key) { const [y, m] = key.split('-').map(Number); return new Date(y, m, 0).getDate(); }
 function taxRegime() { return state.data?.settings?.taxRegime || 'new'; }
 
+/**
+ * Usual spending for a category (or all spending) over the last 3 months: by this day of the month, and for the whole
+ * month. Forecast = spent so far + what usually still comes after today. Rent or SIPs paid on the 1st are then "as usual"
+ * instead of being multiplied out over the month.
+ */
+function usualPace(cat, month = monthKey(new Date()), day = new Date().getDate()) {
+  const prev = [1, 2, 3].map(n => shiftMonth(month, -n)).filter(k => txs().some(t => effMonth(t) === k));
+  if (!prev.length) return null;
+  const spendIn = (k, upto) => sum(txs().filter(t => isSpend(t) && effMonth(t) === k && (!cat || t.category === cat)
+    && (upto === undefined || Math.min(+t.date.slice(8, 10), 31) <= upto)));
+  const byDay = prev.reduce((a, k) => a + spendIn(k, day), 0) / prev.length;
+  const whole = prev.reduce((a, k) => a + spendIn(k), 0) / prev.length;
+  return { byDay, whole, rest: Math.max(0, whole - byDay), months: prev.length };
+}
+function forecast(cat, spent) { const u = usualPace(cat); return u ? spent + u.rest : spent; }
+
 function insights() {
   const out = [];
   const month = monthKey(new Date()), today = todayStr();
@@ -215,16 +231,17 @@ function insights() {
   const spendOf = (key, cat) => sum(txs().filter(t => inPeriod(t, key, 'month') && isSpend(t) && (!cat || t.category === cat)));
   const prev = [1, 2, 3].map(n => shiftMonth(month, -n)).filter(k => txs().some(t => t.date.slice(0, 7) === k));
 
-  // 1. Categories running higher than usual (projected to month end vs average of earlier months)
-  if (prev.length && day >= 5) {
+  // 1. Categories above what you usually spend BY THIS DAY of the month (not a straight-line projection)
+  if (prev.length && day >= 3) {
     const names = [...new Set(monthTx.filter(isSpend).map(t => t.category))];
     names.forEach(cat => {
-      if (cat === 'Uncategorised' || cat === 'Rent') return;
-      const now = spendOf(month, cat), proj = now / day * dim;
-      const usual = prev.reduce((a, k) => a + spendOf(k, cat), 0) / prev.length;
-      if (usual >= 300 && proj > usual * 1.3 && proj - usual >= 500) {
-        out.push({ w: 3, icon: '📈', title: `${cat} is running ${Math.round((proj / usual - 1) * 100)}% above usual`,
-          text: `${inr(now)} so far this month; at this pace about ${inr(proj)} by month end. Your usual is ${inr(usual)} a month.`, drill: cat });
+      if (cat === 'Uncategorised') return;
+      const now = spendOf(month, cat), u = usualPace(cat);
+      if (!u || u.whole < 300) return;
+      const ref = Math.max(u.byDay, u.whole * 0.1);
+      if (now > ref * 1.3 && now - ref >= 500) {
+        out.push({ w: 3, icon: '📈', title: `${cat} is ${Math.round((now / ref - 1) * 100)}% above your usual by this day`,
+          text: `${inr(now)} so far this month. By day ${day} you usually spend about ${inr(ref)}, and ${inr(u.whole)} in the whole month.`, drill: cat });
       }
     });
   }
@@ -234,9 +251,10 @@ function insights() {
     const spent = spendOf(month, c.name);
     if (spent > c.budget) {
       out.push({ w: 4, icon: '🚨', title: `${c.name} is over budget`, text: `${inr(spent)} spent against a ${inr(c.budget)} budget (${inr(spent - c.budget)} over).`, drill: c.name });
-    } else if (day >= 5 && day < dim) {
-      const proj = spent / day * dim;
-      if (proj > c.budget * 1.1) out.push({ w: 3, icon: '⏱️', title: `${c.name} may cross its budget`, text: `At this pace about ${inr(proj)} by month end, budget ${inr(c.budget)}. ${inr(c.budget - spent)} left for ${dim - day} days.`, drill: c.name });
+    } else if (day >= 3 && day < dim) {
+      const proj = forecast(c.name, spent);   // spent so far + what usually still comes this month
+      if (proj > c.budget * 1.1 && proj - c.budget >= 300) out.push({ w: 3, icon: '⏱️', title: `${c.name} may cross its budget`,
+        text: `${inr(spent)} spent; with your usual spending for the rest of the month about ${inr(proj)}, budget ${inr(c.budget)}.`, drill: c.name });
     }
   });
 
@@ -538,9 +556,11 @@ function budgetRows(list, limit) {
   if (!rows.length) return '<p class="muted small">Budgets appear automatically once there are two months of payments.</p>';
   if (limit) rows = rows.slice(0, limit);
   return rows.map(r => {
-    const cls = r.pct > 100 ? 'crit' : r.pct >= 80 ? 'warn' : '';
-    const status = r.pct > 100 ? `<span class="status crit">▲ Over by ${inr(r.spent - r.amount)}</span>`
-      : r.pct >= 80 ? `<span class="status warn">● ${inr(r.amount - r.spent)} left</span>` : `<span class="muted small">${inr(r.amount - r.spent)} left</span>`;
+    const proj = forecast(r.name, r.spent);
+    const cls = r.spent > r.amount ? 'crit' : proj > r.amount * 1.05 ? 'warn' : '';
+    const status = r.spent > r.amount ? `<span class="status crit">▲ Over by ${inr(r.spent - r.amount)}</span>`
+      : cls === 'warn' ? `<span class="status warn">● Heading for about ${inr(proj)}</span>`
+      : r.spent >= r.amount * 0.98 ? `<span class="muted small">✓ Usual amount spent</span>` : `<span class="muted small">${inr(r.amount - r.spent)} left</span>`;
     return `<button class="budget-row" data-drill-cat="${esc(r.name)}">
       <span class="b-ico" style="--c:${catColor(r.name)}">${esc(r.c.emoji)}</span>
       <span class="b-mid"><span class="row between"><span class="b-name">${esc(r.name)}${r.auto ? '' : ' <em class="tag">set by you</em>'}</span><span class="num small"><b>${inr(r.spent)}</b> <span class="muted">/ ${inr(r.amount)}</span></span></span>
@@ -813,7 +833,7 @@ function viewHome() {
       <div><div class="eyebrow dark">${esc(monthName(month).split(' ')[0])} spending</div>
         <div class="big num">${inr(spent)}</div>
         <div class="muted small">${budget ? (spent > budget ? `<span class="status crit">▲ ${inr(spent - budget)} over</span> the ${inr(budget)} budget` : `${inr(budget - spent)} left of ${inr(budget)} · ${dim - day} days to go`) : `${day} of ${dim} days`}</div></div>
-      ${budget ? ring(pct, pct > 100 ? 'crit' : pct >= 80 ? 'warn' : '') : ''}
+      ${budget ? ring(pct, spent > budget ? 'crit' : forecast(null, spent) > budget * 1.05 ? 'warn' : '') : ''}
     </div>
     <div class="stats">
       <div><span>Today</span><b class="num">${shortInr(todaySpend)}</b></div>
