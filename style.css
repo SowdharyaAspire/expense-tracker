@@ -348,3 +348,10 @@ tr[data-drill-person], tr[data-drill-cat] { cursor: pointer; }
 tr[data-drill-bank] { cursor: pointer; }
 
 tr.tot td { font-weight: 700; border-top: 2px solid var(--base); }
+
+/* period switch: Month / Year / FY / All time */
+.periodnav { margin: 8px 0 4px; }
+.seg.full { display: flex; width: 100%; }
+.seg.full button { flex: 1; }
+.periodnav .monthnav { margin: 8px 0 6px; justify-content: space-between; }
+.periodnav .monthnav strong { flex: 1; text-align: center; }
