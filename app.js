@@ -34,7 +34,7 @@ const state = {
   tab: 'home',
   month: monthKey(new Date()),
   period: 'month',
-  filters: { q: '', type: '', category: '', bank: '', mode: '', person: '', day: '', transfers: false },
+  filters: { q: '', type: '', category: '', bank: '', mode: '', person: '', day: '', transfers: true },
   tf: 'day',
   data: load(LS.data) || null,
   settings: load(LS.settings) || {},
@@ -787,7 +787,7 @@ function viewInsights() {
 
 /** Money moved between your own accounts (own transfers, FD closures, MF redemptions). Loans are NOT own money moving. */
 function isOwnMove(t) { return kindOf(t) === 'Transfer' && !/loan/i.test(t.category); }
-const EMPTY_FILTERS = () => ({ q: '', type: '', category: '', bank: '', mode: '', person: '', day: '', transfers: false });
+const EMPTY_FILTERS = () => ({ q: '', type: '', category: '', bank: '', mode: '', person: '', day: '', transfers: true });   // own transfers counted by default: totals match the bank
 
 function filteredList() {
   const f = state.filters;
@@ -862,7 +862,7 @@ function listBody() {
     <div><span>Money out · ${out.length}</span><b class="num">${inr(sum(out))}</b>${outParts.length > 1 ? `<em>${outParts.map(([n, v]) => `${n} ${shortInr(v)}`).join(' · ')}</em>` : ''}</div>
     <div><span>Money in · ${inn.length}</span><b class="num in">${inr(sum(inn))}</b>${inParts.length > 1 ? `<em>${inParts.map(([n, v]) => `${n} ${shortInr(v)}`).join(' · ')}</em>` : ''}</div>
   </div>
-  ${hiddenMoves ? `<p class="muted small note-line">${hiddenMoves} transfer${hiddenMoves > 1 ? 's' : ''} between your own accounts hidden · <button class="link small" data-act="toggle-transfers">Show</button></p>` : ''}
+  ${hiddenMoves ? `<p class="muted small note-line">${hiddenMoves} transfer${hiddenMoves > 1 ? 's' : ''} between your own accounts hidden, so totals will not match the bank · <button class="link small" data-act="toggle-transfers">Show</button></p>` : ''}
   ${Object.keys(byDay).length ? Object.entries(byDay).map(([d, l]) => {
     const n = net(l);
     return `<div class="day-head"><span><b>${esc(dayLabel(d))}</b>${['Today', 'Yesterday'].includes(dayLabel(d)) ? ' · ' + esc(fullDay(d)) : ''}</span><span class="num ${n > 0 ? 'in' : ''}">${n ? (n > 0 ? '+' : '−') + inr(n) : ''}</span></div>
