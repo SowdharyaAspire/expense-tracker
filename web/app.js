@@ -615,7 +615,7 @@ async function mountSpendChart() {
     const extra = data.lines.filter(l => l.id !== 'avg' && lineOn(l.id, tf) && l.data[i].value)
       .map(l => `<span class="rv"><i style="background:${v(l.color)}"></i>${esc(l.name)} ${inr(l.data[i].value)}</span>`).join('');
     $('#tv-read').innerHTML = `<b class="num">${inr(data.bars[i].value)}</b> <span class="muted">spent · ${esc(tvLabel(tf, s))}</span>
-      ${tf !== 'fy' ? `<button class="mini" data-act="tv-go">Payments ${ic('right')}</button>` : ''}${extra ? `<span class="rvs">${extra}</span>` : ''}`;
+      ${extra ? `<span class="rvs">${extra}</span>` : ''}`;
   };
   read(data.bars[n - 1].time);
   chart.subscribeCrosshairMove(p => { if (p.time) read(timeStr(p.time)); });
@@ -792,7 +792,9 @@ const EMPTY_FILTERS = () => ({ q: '', type: '', category: '', bank: '', mode: ''
 function filteredList() {
   const f = state.filters;
   const q = (f.q || '').trim().toLowerCase();
-  return sortDesc(txs().filter(t => (f.day ? t.date === f.day : inPeriod(t))
+  // Payments = the bank's view: each entry in the month (or year) of its actual date, no salary-month shift
+  const inBankPeriod = t => state.period === 'year' ? t.date.slice(0, 4) === state.month.slice(0, 4) : t.date.slice(0, 7) === state.month;
+  return sortDesc(txs().filter(t => (f.day ? t.date === f.day : inBankPeriod(t))
     && (f.transfers || f.category || !isOwnMove(t))
     && (!f.type || (f.type === 'review' ? t.review : t.type === f.type))
     && (!f.category || t.category === f.category)
@@ -856,7 +858,7 @@ function listBody() {
   list.forEach(t => { (byDay[t.date] = byDay[t.date] || []).push(t); });
   const net = l => sum(l.filter(t => t.type === 'Credit')) - sum(l.filter(t => t.type === 'Debit'));
   const fullDay = d => { const [Y, M, D] = d.split('-').map(Number); return new Date(Y, M - 1, D).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }); };
-  const hiddenMoves = !f.transfers && !f.category ? txs().filter(t => (f.day ? t.date === f.day : inPeriod(t)) && isOwnMove(t)).length : 0;
+  const hiddenMoves = !f.transfers && !f.category ? txs().filter(t => (f.day ? t.date === f.day : (state.period === 'year' ? t.date.slice(0, 4) === state.month.slice(0, 4) : t.date.slice(0, 7) === state.month)) && isOwnMove(t)).length : 0;
   return `
   <div class="sumstrip">
     <div><span>Money out · ${out.length}</span><b class="num">${inr(sum(out))}</b>${outParts.length > 1 ? `<em>${outParts.map(([n, v]) => `${n} ${shortInr(v)}`).join(' · ')}</em>` : ''}</div>
