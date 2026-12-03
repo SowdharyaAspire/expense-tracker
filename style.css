@@ -318,3 +318,15 @@ tr[data-drill-person], tr[data-drill-cat] { cursor: pointer; }
 
 .cat-row { display: grid; grid-template-columns: 40px 1fr 84px 66px 78px; gap: 6px; margin: 6px 0; }
 .cat-row input, .cat-row select { border: 0; background: var(--card-2); border-radius: 10px; padding: 8px; font-size: 15px; width: 100%; min-width: 0; }
+
+/* chart legend toggles + readout values */
+.legend .lg { border: 0; background: none; padding: 2px 0; font: inherit; color: var(--ink-2); display: inline-flex; align-items: center; }
+.legend .lg:not(.on) { opacity: 0.45; text-decoration: line-through; }
+.rvs { display: flex; flex-wrap: wrap; gap: 2px 12px; width: 100%; font-size: 13px; color: var(--ink-2); }
+.rv i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: 3px; }
+
+/* bank accounts (settings) */
+.acct-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+.acct-row:first-of-type { border-top: 0; }
+.acct-row .b-ico .ic { width: 18px; height: 18px; color: var(--s1); }
+.danger-link { color: var(--crit); margin-left: 10px; }
