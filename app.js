@@ -85,12 +85,33 @@ const isSaving = t => t.type === 'Debit' && kindOf(t) === 'Saving';
 const isIncome = t => t.type === 'Credit' && kindOf(t) === 'Income';
 function salaryDay() { return Number(state.data?.settings?.salaryDay) || 0; }
 /** Month a transaction counts in: salary credited on/after the salary day counts for the next month. */
+/** Last working day (Mon-Fri) of a month, e.g. 31 Oct 2026 is a Saturday -> 30. */
+function lastWorkingDay(m) {
+  const [y, mo] = m.split('-').map(Number);
+  for (let d = daysInMonth(m); d > 0; d--) { const w = new Date(y, mo - 1, d).getDay(); if (w > 0 && w < 6) return d; }
+  return daysInMonth(m);
+}
+/** Day of the month from which salary counts for the NEXT month.
+ *  Setting 28-31 = "last working day": salary on the last working day, or one working day earlier (a bank holiday),
+ *  counts for next month. Any other number = that calendar day. */
+function salaryCutoff(m) {
+  const sd = salaryDay();
+  if (!sd) return 0;
+  if (sd < 28) return Math.min(sd, daysInMonth(m));
+  const [y, mo] = m.split('-').map(Number);
+  let d = lastWorkingDay(m) - 1;
+  while (d > 1 && [0, 6].includes(new Date(y, mo - 1, d).getDay())) d--;   // the working day before it
+  return d;
+}
+/** Month a transaction counts in for income/spending analysis (Home, Insights, budgets, "Where your income went"). */
 function effMonth(t) {
-  const m = t.date.slice(0, 7), dim = daysInMonth(m);
-  // 28-31 mean "the last day": salary paid up to 2 days early (weekends, holidays) still counts for next month
-  const sd = salaryDay() >= 28 ? dim - 2 : Math.min(salaryDay(), dim);
-  if (sd && t.type === 'Credit' && t.category === 'Salary' && Number(t.date.slice(8, 10)) >= sd) return shiftMonth(m, 1);
+  const m = t.date.slice(0, 7), cut = salaryCutoff(m);
+  if (cut && t.type === 'Credit' && t.category === 'Salary' && Number(t.date.slice(8, 10)) >= cut) return shiftMonth(m, 1);
   return m;
+}
+/** Bank view: the month/year of the date the bank recorded (Payments, bank and mode tables). Matches the statements. */
+function inBankPeriod(t, key = state.month, period = state.period) {
+  return period === 'year' ? t.date.slice(0, 4) === key.slice(0, 4) : t.date.slice(0, 7) === key;
 }
 function inPeriod(t, key = state.month, period = state.period) {
   const m = effMonth(t);
@@ -795,7 +816,6 @@ function filteredList() {
   const f = state.filters;
   const q = (f.q || '').trim().toLowerCase();
   // Payments = the bank's view: each entry in the month (or year) of its actual date, no salary-month shift
-  const inBankPeriod = t => state.period === 'year' ? t.date.slice(0, 4) === state.month.slice(0, 4) : t.date.slice(0, 7) === state.month;
   return sortDesc(txs().filter(t => (f.day ? t.date === f.day : inBankPeriod(t))
     && (f.transfers || f.category || !isOwnMove(t))
     && (!f.type || (f.type === 'review' ? t.review : t.type === f.type))
@@ -860,7 +880,7 @@ function listBody() {
   list.forEach(t => { (byDay[t.date] = byDay[t.date] || []).push(t); });
   const net = l => sum(l.filter(t => t.type === 'Credit')) - sum(l.filter(t => t.type === 'Debit'));
   const fullDay = d => { const [Y, M, D] = d.split('-').map(Number); return new Date(Y, M - 1, D).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }); };
-  const hiddenMoves = !f.transfers && !f.category ? txs().filter(t => (f.day ? t.date === f.day : (state.period === 'year' ? t.date.slice(0, 4) === state.month.slice(0, 4) : t.date.slice(0, 7) === state.month)) && isOwnMove(t)).length : 0;
+  const hiddenMoves = !f.transfers && !f.category ? txs().filter(t => (f.day ? t.date === f.day : inBankPeriod(t)) && isOwnMove(t)).length : 0;
   return `
   <div class="sumstrip">
     <div><span>Money out · ${out.length}</span><b class="num">${inr(sum(out))}</b>${outParts.length > 1 ? `<em>${outParts.map(([n, v]) => `${n} ${shortInr(v)}`).join(' · ')}</em>` : ''}</div>
@@ -926,7 +946,7 @@ function viewReports() {
   const base = Math.max(income + Math.max(0, -loansNet), used, 1);
   const flow = [['Spent', spent, 'var(--s1)'], ['Saved & invested', saved, 'var(--s3)'], ['Loans given / repaid', Math.max(0, loansNet), 'var(--s7)']].filter(x => x[1] > 0);
   // bank view for the same period: actual dates, every credit and debit (matches the statements)
-  const bankList = txs().filter(t => state.period === 'year' ? t.date.slice(0, 4) === state.month.slice(0, 4) : t.date.slice(0, 7) === state.month);
+  const bankList = txs().filter(t => inBankPeriod(t));
   const banks = group('bank', bankList);
 
   return `${periodNav()}
@@ -939,7 +959,7 @@ function viewReports() {
       : 'More went out than came in this period, so the difference came from money already in your accounts.'}</p>
   </section>
 
-  <section class="card"><h2>Spending by category</h2>
+  <section class="card"><h2>Spending by category</h2><p class="card-sub" style="margin:-8px 0 10px">Same as Home and Insights</p>
     ${catRows.length ? catRows.map(([name, o]) => {
       const c = catInfo(name);
       return `<button class="hbar" data-drill-cat="${esc(name)}">
@@ -957,15 +977,19 @@ function viewReports() {
     ${payees.map(([p, o]) => `<tr><td>${esc(p)}<div class="muted small">${esc(o.cat)}</div></td><td class="r">${o.n}</td><td class="r"><b>${inr(o.v)}</b></td></tr>`).join('')}</table>` : '<div class="empty">Nothing yet.</div>'}
   </section>
 
+  <div class="sec-title">Bank view · same as Payments and your statements</div>
   <section class="card"><h2>By bank account</h2>
     <table><tr><th>Bank</th><th class="r">Money in</th><th class="r">Money out</th><th class="r">Net</th></tr>
-    ${banks.map(([b, o]) => `<tr data-drill-bank="${esc(b)}"><td>${esc(b)}<div class="muted small">${o.n} entries</div></td><td class="r in">${inr(o.inn)}</td><td class="r">${inr(o.out)}</td><td class="r ${o.inn - o.out < 0 ? 'neg' : ''}"><b>${o.inn - o.out < 0 ? '−' : '+'}${inr(o.inn - o.out)}</b></td></tr>`).join('')}</table>
+    ${banks.map(([b, o]) => `<tr data-drill-bank="${esc(b)}"><td>${esc(b)}<div class="muted small">${o.n} entries</div></td><td class="r in">${inr(o.inn)}</td><td class="r">${inr(o.out)}</td><td class="r ${o.inn - o.out < 0 ? 'neg' : ''}"><b>${o.inn - o.out < 0 ? '−' : '+'}${inr(o.inn - o.out)}</b></td></tr>`).join('')}
+    <tr class="tot"><td>All banks</td><td class="r in">${inr(sum(bankList.filter(t => t.type === 'Credit')))}</td><td class="r">${inr(sum(bankList.filter(t => t.type === 'Debit')))}</td><td class="r"><b>${inr(sum(bankList.filter(t => t.type === 'Credit')) - sum(bankList.filter(t => t.type === 'Debit')))}</b></td></tr></table>
     <p class="muted small">Every credit and debit by the date the bank recorded it, including transfers between your accounts, so it matches your bank statements and the Payments page. Tap a bank to see its payments.</p>
   </section>
 
   <section class="card"><h2>By payment mode</h2>
-    <table><tr><th>Mode</th><th class="r">Count</th><th class="r">Out</th></tr>
-    ${group('mode', nonTransfer.filter(t => t.type === 'Debit')).map(([m, o]) => `<tr><td>${esc(m)}</td><td class="r">${o.n}</td><td class="r">${inr(o.out)}</td></tr>`).join('')}</table>
+    <table><tr><th>Mode</th><th class="r">Entries</th><th class="r">Money out</th><th class="r">Money in</th></tr>
+    ${group('mode', bankList).map(([m, o]) => `<tr><td>${esc(m)}</td><td class="r">${o.n}</td><td class="r">${inr(o.out)}</td><td class="r in">${inr(o.inn)}</td></tr>`).join('')}
+    <tr class="tot"><td>Total</td><td class="r">${bankList.length}</td><td class="r">${inr(sum(bankList.filter(t => t.type === 'Debit')))}</td><td class="r in">${inr(sum(bankList.filter(t => t.type === 'Credit')))}</td></tr></table>
+    <p class="muted small">Every entry in ${esc(state.period === 'year' ? state.month.slice(0, 4) : monthName(state.month))}, by the bank's date, same as Payments. Switch to Year to see the whole year.</p>
   </section>
 
   ${taxCard()}
@@ -1037,7 +1061,8 @@ function viewSettings() {
   </section>
   <section class="card"><h2>Salary month</h2>
     <p class="muted small">Salary credited on or after this day of the month counts as <b>next month's</b> income
-      (e.g. 25: salary on 30 Nov counts for December; 28-31 = the last 3 days of each month, so salary paid a day or two early still counts). 0 = off. Only the <b>💼 Salary</b> category moves.
+      (e.g. 25: salary on 30 Nov counts for December). <b>28–31 = last working day</b> (Mon–Fri) of each month: salary on that day, or one
+      working day earlier for a bank holiday, counts for next month. 0 = off. Only the <b>💼 Salary</b> category moves.
       Tip: a day a few days before month end (like 25) also catches salary paid early for weekends or holidays.</p>
     <div class="row"><label class="field" style="flex:1;margin:0"><input id="set-salary-day" inputmode="numeric" value="${salaryDay() || ''}" placeholder="0 (off)"></label>
       <button class="btn" style="width:auto;margin:0;padding:11px 18px" data-act="salary-save">Save</button></div>
