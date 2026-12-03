@@ -334,3 +334,15 @@ tr[data-drill-person], tr[data-drill-cat] { cursor: pointer; }
 .sumstrip em { display: block; font-style: normal; font-size: 11.5px; color: var(--ink-2); margin-top: 3px; line-height: 1.35; }
 .active-filters { margin-top: 6px; align-items: center; }
 .note-line { margin: 8px 6px 0; }
+
+/* reports: where the income went */
+.flowbar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--line); gap: 2px; margin: 4px 0 10px; }
+.flowbar i { display: block; height: 100%; }
+.flowbar i.rest, .flowrow i.rest { background: color-mix(in srgb, var(--credit) 55%, var(--line)); }
+.flowrow { display: grid; grid-template-columns: 1fr auto 42px; gap: 8px; align-items: center; padding: 7px 0; border-top: 1px solid var(--line); font-size: 15px; }
+.flowrow:first-of-type { border-top: 0; }
+.flowrow span { display: flex; align-items: center; gap: 8px; }
+.flowrow span i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.flowrow em { font-style: normal; font-size: 12px; color: var(--ink-2); text-align: right; }
+.flowrow.total { font-weight: 700; }
+tr[data-drill-bank] { cursor: pointer; }

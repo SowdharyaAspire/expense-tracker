@@ -86,7 +86,9 @@ const isIncome = t => t.type === 'Credit' && kindOf(t) === 'Income';
 function salaryDay() { return Number(state.data?.settings?.salaryDay) || 0; }
 /** Month a transaction counts in: salary credited on/after the salary day counts for the next month. */
 function effMonth(t) {
-  const m = t.date.slice(0, 7), sd = Math.min(salaryDay(), daysInMonth(m));   // 31 = last day of any month
+  const m = t.date.slice(0, 7), dim = daysInMonth(m);
+  // 28-31 mean "the last day": salary paid up to 2 days early (weekends, holidays) still counts for next month
+  const sd = salaryDay() >= 28 ? dim - 2 : Math.min(salaryDay(), dim);
   if (sd && t.type === 'Credit' && t.category === 'Salary' && Number(t.date.slice(8, 10)) >= sd) return shiftMonth(m, 1);
   return m;
 }
@@ -917,14 +919,24 @@ function viewReports() {
   });
   const peopleRows = Object.entries(people).sort((a, b) => b[1].pending - a[1].pending || b[1].given - a[1].given);
   const savingCats = cats().filter(c => c.kind === 'Saving').map(c => [c, sum(list.filter(t => isSaving(t) && t.category === c.name))]).filter(x => x[1] > 0);
-  const leftV = income - spent - saved;
+  // Where the income went: spending, savings and loans (net of loans that came back), and what is left over.
+  const loansOut = sum(list.filter(isLoanOut)), loansIn = sum(list.filter(isLoanIn)), loansNet = loansOut - loansIn;
+  const used = spent + saved + Math.max(0, loansNet);
+  const leftV = income + Math.max(0, -loansNet) - used;
+  const base = Math.max(income + Math.max(0, -loansNet), used, 1);
+  const flow = [['Spent', spent, 'var(--s1)'], ['Saved & invested', saved, 'var(--s3)'], ['Loans given / repaid', Math.max(0, loansNet), 'var(--s7)']].filter(x => x[1] > 0);
+  // bank view for the same period: actual dates, every credit and debit (matches the statements)
+  const bankList = txs().filter(t => state.period === 'year' ? t.date.slice(0, 4) === state.month.slice(0, 4) : t.date.slice(0, 7) === state.month);
+  const banks = group('bank', bankList);
 
   return `${periodNav()}
-  <section class="tiles">
-    <div class="tile"><span>Spent</span><b class="num">${inr(spent)}</b></div>
-    <div class="tile"><span>Saved &amp; invested</span><b class="num">${inr(saved)}</b></div>
-    <div class="tile"><span>Income</span><b class="num in">${inr(income)}</b></div>
-    <div class="tile"><span>Left after both</span><b class="num ${leftV < 0 ? 'neg' : ''}">${leftV < 0 ? '−' : ''}${inr(leftV)}</b></div>
+  <section class="card">
+    <div class="card-head"><div><h2>Where your income went</h2><div class="card-sub">Income ${inr(income)}${loansNet < 0 ? ' + loans returned ' + inr(-loansNet) : ''}${salaryDay() ? ' · salary counted in the month it is for' : ''}</div></div></div>
+    <div class="flowbar">${flow.map(([n, v, c]) => `<i style="width:${(v / base * 100).toFixed(2)}%;background:${c}" title="${esc(n)}"></i>`).join('')}${leftV > 0 ? `<i class="rest" style="width:${(leftV / base * 100).toFixed(2)}%"></i>` : ''}</div>
+    ${flow.map(([n, v, c]) => `<div class="flowrow"><span><i style="background:${c}"></i>${esc(n)}</span><b class="num">${inr(v)}</b><em>${income && used <= income ? Math.round(v / income * 100) + '%' : ''}</em></div>`).join('')}
+    <div class="flowrow total"><span>${leftV >= 0 ? '<i class="rest"></i>Left over' : 'Paid from your bank balance'}</span><b class="num ${leftV < 0 ? 'neg' : 'in'}">${inr(leftV)}</b><em>${income && leftV >= 0 ? Math.round(leftV / income * 100) + '%' : ''}</em></div>
+    <p class="muted small">${leftV >= 0 ? 'Left over is income that was not spent, saved or lent; it stays in your bank accounts.'
+      : 'More went out than came in this period, so the difference came from money already in your accounts.'}</p>
   </section>
 
   <section class="card"><h2>Spending by category</h2>
@@ -946,9 +958,9 @@ function viewReports() {
   </section>
 
   <section class="card"><h2>By bank account</h2>
-    <table><tr><th>Bank</th><th class="r">Out</th><th class="r">In</th></tr>
-    ${group('bank', nonTransfer).map(([b, o]) => `<tr><td>${esc(b)}</td><td class="r">${inr(o.out)}</td><td class="r">${inr(o.inn)}</td></tr>`).join('')}</table>
-    <p class="muted small">Transfers between your own accounts are left out.</p>
+    <table><tr><th>Bank</th><th class="r">Money in</th><th class="r">Money out</th><th class="r">Net</th></tr>
+    ${banks.map(([b, o]) => `<tr data-drill-bank="${esc(b)}"><td>${esc(b)}<div class="muted small">${o.n} entries</div></td><td class="r in">${inr(o.inn)}</td><td class="r">${inr(o.out)}</td><td class="r ${o.inn - o.out < 0 ? 'neg' : ''}"><b>${o.inn - o.out < 0 ? '−' : '+'}${inr(o.inn - o.out)}</b></td></tr>`).join('')}</table>
+    <p class="muted small">Every credit and debit by the date the bank recorded it, including transfers between your accounts, so it matches your bank statements and the Payments page. Tap a bank to see its payments.</p>
   </section>
 
   <section class="card"><h2>By payment mode</h2>
@@ -1025,7 +1037,7 @@ function viewSettings() {
   </section>
   <section class="card"><h2>Salary month</h2>
     <p class="muted small">Salary credited on or after this day of the month counts as <b>next month's</b> income
-      (e.g. 25: salary on 30 Nov counts for December; 31 = last day of each month). 0 = off. Only the <b>💼 Salary</b> category moves.
+      (e.g. 25: salary on 30 Nov counts for December; 28-31 = the last 3 days of each month, so salary paid a day or two early still counts). 0 = off. Only the <b>💼 Salary</b> category moves.
       Tip: a day a few days before month end (like 25) also catches salary paid early for weekends or holidays.</p>
     <div class="row"><label class="field" style="flex:1;margin:0"><input id="set-salary-day" inputmode="numeric" value="${salaryDay() || ''}" placeholder="0 (off)"></label>
       <button class="btn" style="width:auto;margin:0;padding:11px 18px" data-act="salary-save">Save</button></div>
@@ -1427,7 +1439,7 @@ document.addEventListener('click', e => {
     const [k, val] = [d.chip.slice(0, d.chip.indexOf(':')), d.chip.slice(d.chip.indexOf(':') + 1)];
     state.filters[k] = state.filters[k] === val && val ? '' : val; render();
   } else if (d.clear) { state.filters[d.clear] = ''; render(); }
-  else if (d.drillBank) { state.filters = Object.assign(EMPTY_FILTERS(), { bank: d.drillBank }); state.month = monthKey(new Date()); state.period = 'month'; state.tab = 'list'; window.scrollTo(0, 0); render(); }
+  else if (d.drillBank) { state.filters = Object.assign(EMPTY_FILTERS(), { bank: d.drillBank }); if (state.tab === 'home') { state.month = monthKey(new Date()); state.period = 'month'; } state.tab = 'list'; window.scrollTo(0, 0); render(); }
   else if (d.drillCat) { state.filters = Object.assign(EMPTY_FILTERS(), { category: d.drillCat }); state.tab = 'list'; window.scrollTo(0, 0); render(); }
   else if (d.drillPerson) { state.filters = Object.assign(EMPTY_FILTERS(), { person: d.drillPerson }); state.period = 'year'; state.tab = 'list'; render(); }
   else if (d.acctDel) {
