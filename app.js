@@ -966,6 +966,17 @@ function cellAmount(v) {
 }
 
 /** Finds the transactions table in a statement grid (first row that looks like a header) and reads it. */
+/** Whole-file opening and closing balance (rows oldest first or newest first), for the balance check. */
+function stmtSummary(rows) {
+  const withBal = rows.filter(r => r.balance !== undefined);
+  if (!withBal.length) return undefined;
+  const newestFirst = rows[0].date > rows[rows.length - 1].date;
+  const first = newestFirst ? withBal[withBal.length - 1] : withBal[0];
+  const lastRow = newestFirst ? withBal[0] : withBal[withBal.length - 1];
+  const opening = first.balance + (first.type === 'Credit' ? -first.amount : first.amount);
+  return { from: first.date, to: lastRow.date, opening: Math.round(opening * 100) / 100, closing: lastRow.balance };
+}
+
 function statementRows(grid) {
   const find = (row, re, not) => row.findIndex((c, i) => re.test(c) && !(not || []).includes(i));
   for (let h = 0; h < Math.min(grid.length, 80); h++) {
@@ -979,6 +990,7 @@ function statementRows(grid) {
     const credit = find(row, /deposit|credit|^cr\.?$|paid in/, [drcr, debit]);
     const amount = find(row, /^(txn |transaction )?amount/, [debit, credit]);
     const ref = find(row, /ref|cheque|chq|utr/, [narr]);
+    const bal = find(row, /balance/, [narr, debit, credit, amount]);
     if (date < 0 || narr < 0 || !((debit >= 0 && credit >= 0) || (amount >= 0 && drcr >= 0))) continue;
     const rows = [];
     for (let i = h + 1; i < grid.length; i++) {
@@ -990,7 +1002,10 @@ function statementRows(grid) {
       else if (credit >= 0 && cellAmount(r[credit]) > 0) { type = 'Credit'; amt = cellAmount(r[credit]); }
       else if (amount >= 0 && drcr >= 0) { amt = cellAmount(r[amount]); type = /^c/i.test(String(r[drcr]).trim()) ? 'Credit' : 'Debit'; }
       if (!(amt > 0)) continue;
-      rows.push({ date: d, type, amount: amt, narration: String(r[narr] || '').trim(), ref: ref >= 0 ? ((String(r[ref] || '').match(/\d{9,}/) || [''])[0]) : '' });
+      const b = bal >= 0 ? cellAmount(r[bal]) : NaN;   // closing balance after this row (CR/DR marks stripped)
+      rows.push({ date: d, type, amount: amt, narration: String(r[narr] || '').trim(),
+                  ref: ref >= 0 ? ((String(r[ref] || '').match(/\d{9,}/) || [''])[0]) : '',
+                  balance: Number.isFinite(b) && String(r[bal]).trim() !== '' ? b : undefined });
     }
     return rows;
   }
@@ -1029,15 +1044,20 @@ async function importFile(file) {
     $('#imp-go', el).addEventListener('click', async () => {
       if (!connected()) { toast('Connect your Google Sheet first'); return; }
       const btn = $('#imp-go', el); btn.disabled = true;
-      let added = 0, dups = 0, matched = 0;
+      let added = 0, dups = 0, matched = 0, balanceNote = null;
       try {
         for (let i = 0; i < rows.length; i += 150) {
           btn.textContent = `Importing ${Math.min(i + 150, rows.length)} of ${rows.length}…`;
-          const j = await api('import', { bank, account, rows: rows.slice(i, i + 150) });
+          const last = i + 150 >= rows.length;
+          const j = await api('import', { bank, account, rows: rows.slice(i, i + 150), summary: last ? stmtSummary(rows) : undefined });
+          if (j.balance) balanceNote = j.balance;
           added += j.added || 0; dups += j.duplicates || 0; matched += j.matchedManual || 0;
         }
         closeSheet();
-        toast(`Added ${added} new` + (matched ? `, matched ${matched} you entered by hand` : '') + `, skipped ${dups} already logged`);
+        const bn = balanceNote && balanceNote.difference !== undefined
+          ? (Math.abs(balanceNote.difference) < 1 ? ' · Balance matches the statement ✓'
+             : ` · Balance differs by ${inr(Math.abs(balanceNote.difference))}: some payments are ${balanceNote.difference > 0 ? 'counted as spent but not in the statement' : 'missing'}`) : '';
+        toast(`Added ${added} new` + (matched ? `, matched ${matched} you entered by hand` : '') + `, skipped ${dups} already logged` + bn);
         refresh(true);
       } catch (e) { btn.disabled = false; btn.textContent = 'Try again'; toast('Import failed: ' + e.message); }
     });
