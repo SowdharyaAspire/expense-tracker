@@ -418,7 +418,7 @@ function paceChart(month) {
 }
 
 // ------------------------------------------------------------ where the income went, per month (Home)
-// Stacked bars: Spent, Saved, Loans (net given/repaid), Left over; a tick marks the month's income.
+// Stacked bars: Spent, Saved, Loans (net given/repaid), Unspent income; a tick marks the month's income.
 // One axis (rupees). Fixed series colours. Tap a month for its numbers. Months follow the salary rule (effMonth).
 function monthFlow(m) {
   const l = txs().filter(t => effMonth(t) === m);
@@ -428,7 +428,7 @@ function monthFlow(m) {
   const left = income + back - spent - saved - loans;
   return { m, income, spent, saved, loans, back, left };
 }
-const FLOW = [['spent', 'Spent', 'var(--s1)'], ['saved', 'Saved', 'var(--s3)'], ['loans', 'Loans', 'var(--s7)'], ['left', 'Left over', 'var(--s6)']];
+const FLOW = [['spent', 'Spent', 'var(--s1)'], ['saved', 'Saved', 'var(--s3)'], ['loans', 'Loans', 'var(--s7)'], ['left', 'Unspent income', 'var(--s6)']];
 
 function incomeFlowChart() {
   const first = txs().map(t => effMonth(t)).sort()[0];
@@ -457,12 +457,12 @@ function incomeFlowChart() {
     const tick = d.income ? `<line x1="${x - 5}" x2="${x + bw + 5}" y1="${y(d.income).toFixed(1)}" y2="${y(d.income).toFixed(1)}" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"/>` : '';
     const name = new Date(+d.m.slice(0, 4), +d.m.slice(5, 7) - 1, 1).toLocaleDateString('en-IN', { month: 'short' });
     const tip = `${monthName(d.m)}${d.m === now ? ' (so far)' : ''}: income ${inr(d.income)}${d.back ? ' + loans back ' + inr(d.back) : ''} · spent ${inr(d.spent)} · saved ${inr(d.saved)}`
-      + (d.loans ? ` · loans ${inr(d.loans)}` : '') + (d.left >= 0 ? ` · left over ${inr(d.left)}` : ` · ${inr(-d.left)} more than income, paid from your bank balance`);
+      + (d.loans ? ` · loans ${inr(d.loans)}` : '') + (d.left >= 0 ? ` · unspent income ${inr(d.left)}` : ` · ${inr(-d.left)} more than income, paid from your bank balance`);
     return `${segs}${tick}<text class="axis" x="${x + bw / 2}" y="${H - 7}" text-anchor="middle">${name}${d.m.slice(5) === '01' || i === 0 ? ' ' + d.m.slice(2, 4) : ''}</text>
       <rect class="hit" x="${L + i * step}" y="${T}" width="${step}" height="${h}" data-tip="${esc(tip)}"/>`;
   }).join('');
   const cur = data[data.length - 1];
-  const sub = cur.income ? `${monthName(now).split(' ')[0]} so far: ${cur.left >= 0 ? inr(cur.left) + ' of income left over' : inr(-cur.left) + ' more than income'}` : 'Spent, saved and lent, against each month\'s income';
+  const sub = cur.income ? `${monthName(now).split(' ')[0]} so far: ${cur.left >= 0 ? inr(cur.left) + ' of income unspent' : inr(-cur.left) + ' more than income'}` : 'Spent, saved and lent, against each month\'s income';
   return `<section class="card chart" id="ch-flow"><div class="card-head"><div><h2>Where your income went</h2><div class="card-sub">${esc(sub)}</div></div></div>
     <div class="readout muted" data-readout>Tap a month to see its numbers</div>
     <div class="hscroll"><svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Monthly income, spending, savings, loans and left over">${grid}${bars}</svg></div>
@@ -792,7 +792,7 @@ function viewHome() {
   const review = txs().filter(t => t.review);
   const unparsed = state.data.unparsed || [];
   const recent = sortDesc(txs()).slice(0, 6);
-  const left = income - spent - saved;
+  const bankTotal = bankBalances().reduce((a, b) => a + b.amount, 0);
   const pct = budget ? spent / budget * 100 : 0;
   const dim = daysInMonth(month), day = new Date().getDate();
   const bal = bankBalances(), total = bal.reduce((a, b) => a + b.amount, 0);
@@ -819,7 +819,7 @@ function viewHome() {
       <div><span>Today</span><b class="num">${shortInr(todaySpend)}</b></div>
       <div><span>Income</span><b class="num in">${shortInr(income)}</b></div>
       <div><span>Saved</span><b class="num">${shortInr(saved)}</b></div>
-      <div><span>Left</span><b class="num ${left < 0 ? 'neg' : ''}">${shortInr(left)}</b></div>
+      <button class="stat-btn" data-act="left-explain"><span>Left in banks ${ic('right')}</span><b class="num ${bankTotal < 0 ? 'neg' : ''}">${shortInr(bankTotal)}</b></button>
     </div>
   </section>
 
@@ -964,6 +964,37 @@ function listBody() {
   ${list.length ? `<button class="btn ghost" data-act="csv">Export these ${list.length} (CSV)</button>` : ''}`;
 }
 
+/** How this month's money adds up to what is in the banks now (bank entries only; cash is outside the banks). */
+function openLeftExplain() {
+  const month = monthKey(new Date());
+  const bal = bankBalances(), total = bal.reduce((a, b) => a + b.amount, 0);
+  const banks = new Set(bal.map(b => b.bank));
+  // calendar days of this month, so "brought forward" is simply what the banks held at the end of last month
+  const l = txs().filter(t => t.date.slice(0, 7) === month && banks.has(t.bank));
+  const net = sum(l.filter(t => t.type === 'Credit')) - sum(l.filter(t => t.type === 'Debit'));
+  const carried = total - net;
+  const early = txs().filter(t => t.category === 'Salary' && t.type === 'Credit' && effMonth(t) === month && t.date.slice(0, 7) !== month);
+  const rows = [
+    ['Brought forward', carried, 'in your banks at the end of ' + monthName(shiftMonth(month, -1)).split(' ')[0]
+      + (early.length ? `, including ${monthName(month).split(' ')[0]}'s salary ${inr(sum(early))} paid on ${dayLabel(early[0].date)}` : '')],
+    ['Income', sum(l.filter(isIncome)), 'salary, interest, refunds'],
+    ['Loans back', sum(l.filter(isLoanIn)), ''],
+    ['Spent', -sum(l.filter(isSpend)), ''],
+    ['Saved & invested', -sum(l.filter(isSaving)), 'MF, RD, gold, insurance'],
+    ['Loans given / repaid', -sum(l.filter(isLoanOut)), ''],
+    ['Own money moved', sum(l.filter(t => isOwnMove(t) && t.type === 'Credit')) - sum(l.filter(t => isOwnMove(t) && t.type === 'Debit')), 'FD closed, MF redeemed, transfers between your accounts']
+  ].filter(r => Math.abs(r[1]) >= 0.5);
+  const sign = v => (v < 0 ? '−' : '+') + inr(v, Math.abs(v) % 1 >= 0.005);
+  openSheet('Left in your banks', `
+    <section class="card">
+      ${rows.map(([n, v, note], i) => `<div class="flowrow"><span>${esc(n)}${note ? `<small class="muted"> · ${esc(note)}</small>` : ''}</span><b class="num ${v < 0 ? '' : 'in'}">${i ? sign(v) : inr(v)}</b><em></em></div>`).join('')}
+      <div class="flowrow total"><span>Left in your banks now</span><b class="num">${inr(total)}</b><em></em></div>
+    </section>
+    <section class="card">${bal.map(b => `<div class="flowrow"><span>${ic('bank')} ${esc(b.bank)}</span><b class="num">${inr(b.amount, true)}</b><em></em></div>`).join('')}
+      <p class="muted small">Each bank: its latest statement or the balance you typed, plus everything added after it.
+        If a bank shows a different number in its app, a payment is missing here: add it with ＋ or type the bank's balance in Settings → Bank accounts.</p></section>`);
+}
+
 function openFilters() {
   const f = state.filters;
   openSheet('Filters', `
@@ -1023,8 +1054,8 @@ function viewReports() {
     <div class="card-head"><div><h2>Where your income went</h2><div class="card-sub">${esc(periodTitle())} · income ${inr(income)}${loansNet < 0 ? ' + loans returned ' + inr(-loansNet) : ''}${salaryDay() ? ' · salary counted in the month it is for' : ''}</div></div></div>
     <div class="flowbar">${flow.map(([n, v, c]) => `<i style="width:${(v / base * 100).toFixed(2)}%;background:${c}" title="${esc(n)}"></i>`).join('')}${leftV > 0 ? `<i class="rest" style="width:${(leftV / base * 100).toFixed(2)}%"></i>` : ''}</div>
     ${flow.map(([n, v, c]) => `<div class="flowrow"><span><i style="background:${c}"></i>${esc(n)}</span><b class="num">${inr(v)}</b><em>${income && used <= income ? Math.round(v / income * 100) + '%' : ''}</em></div>`).join('')}
-    <div class="flowrow total"><span>${leftV >= 0 ? '<i class="rest"></i>Left over' : 'Paid from your bank balance'}</span><b class="num ${leftV < 0 ? 'neg' : 'in'}">${inr(leftV)}</b><em>${income && leftV >= 0 ? Math.round(leftV / income * 100) + '%' : ''}</em></div>
-    <p class="muted small">${leftV >= 0 ? 'Left over is income that was not spent, saved or lent; it stays in your bank accounts.'
+    <div class="flowrow total"><span>${leftV >= 0 ? '<i class="rest"></i>Unspent income' : 'Paid from your bank balance'}</span><b class="num ${leftV < 0 ? 'neg' : 'in'}">${inr(leftV)}</b><em>${income && leftV >= 0 ? Math.round(leftV / income * 100) + '%' : ''}</em></div>
+    <p class="muted small">${leftV >= 0 ? 'Unspent income is the part of this income that was not spent, saved or lent. It is not your bank balance: that also includes money from earlier months (Home → Left in banks).'
       : 'More went out than came in this period, so the difference came from money already in your accounts.'}</p>
   </section>
 
@@ -1643,6 +1674,7 @@ function action(a) {
   if (a === 'all-insights') { state.tab = 'insights'; window.scrollTo(0, 0); render(); }
   else if (a === 'review') openReview();
   else if (a === 'filters') openFilters();
+  else if (a === 'left-explain') openLeftExplain();
   else if (a === 'toggle-transfers') { state.filters.transfers = !state.filters.transfers; render(); }
   else if (a === 'clear-filters') { state.filters = Object.assign(EMPTY_FILTERS(), { q: state.filters.q }); render(); }
   else if (a === 'clear-day') { state.filters.day = ''; render(); }
