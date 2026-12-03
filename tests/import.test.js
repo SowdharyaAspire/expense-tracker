@@ -86,5 +86,11 @@ const row = (o) => Object.assign({ type: 'Debit', narration: 'UPI/DR/61111111111
   const { res } = run([hand({ date: '2026-12-02', amount: 50 })], [row({ date: '2026-12-04', amount: 50 })]);
   check(res.matchedManual === 0 && res.added === 1, `hand entry 2 days off must not match: ${JSON.stringify(res)}`);
 }
+// 8. automatic monthly entry (source Auto) on the 2nd, bank debits on the 5th -> matched, not doubled
+{
+  const { res } = run([hand({ date: '2026-12-02', amount: 4000, source: 'Auto', mode: 'Auto-debit', category: 'Mutual Fund' })],
+                      [row({ date: '2026-12-05', amount: 4000, narration: 'ACH DR INDIAN CLEARING CORP' })]);
+  check(res.matchedManual === 1 && res.added === 0, `auto entry 3 days earlier should match: ${JSON.stringify(res)}`);
+}
 console.log(fails ? `${fails} check(s) failed` : 'all import checks pass');
 process.exit(fails ? 1 : 0);

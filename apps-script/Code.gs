@@ -617,6 +617,15 @@ function saveSettings_(changes) {
     s.balances[String(changes.balance.bank)] = { amount: Number(changes.balance.amount) || 0, date: String(changes.balance.date), time: '23:59',
       account: String(changes.balance.account || ''), source: 'manual', updated: Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm') };
   }
+  if (Object.prototype.toString.call(changes.recurring) === '[object Array]') {
+    // monthly auto-debits the owner set up: added automatically on their day (see addRecurring_)
+    s.recurring = changes.recurring.map(function (r) {
+      return { id: String(r.id || newId_()).slice(0, 40), name: String(r.name || '').slice(0, 40), amount: Math.round(Number(r.amount) * 100) / 100,
+        day: Math.max(1, Math.min(31, Number(r.day) || 1)), bank: String(r.bank || '').slice(0, 20), account: String(r.account || '').replace(/\D/g, '').slice(-4),
+        category: String(r.category || 'Uncategorised').slice(0, 40), mode: String(r.mode || 'Auto-debit').slice(0, 20),
+        since: String(r.since || Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd')).slice(0, 10), active: r.active !== false };
+    }).filter(function (r) { return r.amount > 0 && r.bank; }).slice(0, 40);
+  }
   if (changes.removeBalance) { s.balances = s.balances || {}; delete s.balances[String(changes.removeBalance)]; }
   PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(s));
   return { status: 'saved', settings: s };
@@ -667,7 +676,42 @@ function checkBudget_(tx) {
   });
 }
 
+/**
+ * Monthly auto-debits (Settings -> Monthly auto-debits). Runs with the daily job: for every auto-debit whose day fell in
+ * the last 5 days, adds the payment unless one is already there (same bank and amount within 3 days, any source; each
+ * existing payment counts once, so two equal SIPs need two entries). Entries are source 'Auto' with no ref, so the
+ * monthly statement import matches them to the real debit (up to 3 days apart) instead of adding it twice.
+ */
+function addRecurring_() {
+  var list = (readSettings_().recurring || []).filter(function (r) { return r.active !== false; });
+  if (!list.length) return 0;
+  var now = new Date();
+  var today = Utilities.formatDate(now, TZ, 'yyyy-MM-dd');
+  var dayNum = function (d) { return Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 864e5; };
+  var txs = readTxs_(), claimed = {}, added = 0;
+  list.forEach(function (r) {
+    [-1, 0].forEach(function (back) {
+      var y = +today.slice(0, 4), m = +today.slice(5, 7) - 1 + back;
+      var first = new Date(y, m, 1), dim = new Date(y, m + 1, 0).getDate();
+      var due = Utilities.formatDate(new Date(first.getFullYear(), first.getMonth(), Math.min(r.day, dim)), TZ, 'yyyy-MM-dd');
+      if (due > today || dayNum(today) - dayNum(due) > 5 || due < r.since) return;
+      var match = txs.filter(function (t) {
+        return !claimed[t.id] && t.type === 'Debit' && t.bank === r.bank && Math.abs(t.amount - r.amount) < 0.01 && Math.abs(dayNum(t.date) - dayNum(due)) <= 3;
+      })[0];
+      if (match) { claimed[match.id] = true; return; }
+      var tx = { id: newId_(), date: due, time: '07:00', type: 'Debit', amount: r.amount, category: r.category, payee: r.name, person: '',
+        getBack: '', note: 'Monthly auto-debit (added automatically)', mode: r.mode || 'Auto-debit', bank: r.bank, account: r.account || '',
+        upi: '', ref: '', source: 'Auto', review: false, raw: '', tax: '', createdAt: Utilities.formatDate(now, TZ, 'yyyy-MM-dd HH:mm:ss') };
+      sheet_(SHEET_TX).appendRow(txToRow_(tx));
+      txs.push(tx); claimed[tx.id] = true; added++;
+    });
+  });
+  if (added) log_('Auto', 'added', added + ' monthly auto-debit(s)', '');
+  return added;
+}
+
 function dailySummary() {
+  try { addRecurring_(); } catch (e) { log_('Auto', 'error', String(e), ''); }
   var today = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
   var month = today.slice(0, 7);
   var cats = readCategories_();

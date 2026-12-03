@@ -765,7 +765,7 @@ function txRow(t) {
   const c = catInfo(t.category);
   const isIn = t.type === 'Credit', transfer = kindOf(t) === 'Transfer';
   const shifted = effMonth(t) !== t.date.slice(0, 7) ? 'counts for ' + monthName(effMonth(t), true) : '';
-  const meta = [t.person && (isIn ? 'from ' : 'for ') + t.person, t.bank, t.mode, shifted].filter(Boolean).join(' · ');
+  const meta = [t.person && (isIn ? 'from ' : 'for ') + t.person, t.bank, t.mode, t.source === 'Auto' ? 'added automatically' : '', shifted].filter(Boolean).join(' · ');
   return `<button class="tx${transfer ? ' muted-row' : ''}" data-open="${esc(t.id)}">
     <span class="avatar" style="--c:${t.review ? 'var(--s-other)' : catColor(c.name)}">${esc(t.review ? '❓' : (c.emoji || '📦'))}</span>
     <span class="mid"><span class="name">${esc(t.payee || (isIn ? 'Money received' : 'Payment'))}</span>
@@ -1124,6 +1124,7 @@ function viewSettings() {
     <label class="field"><span>Balance now (optional)</span><input id="acct-amt" inputmode="decimal" placeholder="₹ as shown in the bank app"></label>
     <button class="btn ghost" data-act="acct-add">Add bank account</button>
   </section>
+  ${recurringCard()}
   <section class="card"><h2>Tax regime</h2>
     <p class="muted small">Used only to word the tax card and insights. Ask your employer if unsure.</p>
     <div class="seg" style="display:flex"><button style="flex:1" data-regime="new" class="${taxRegime() === 'new' ? 'on' : ''}">New regime</button><button style="flex:1" data-regime="old" class="${taxRegime() === 'old' ? 'on' : ''}">Old regime</button></div>
@@ -1164,6 +1165,68 @@ function viewSettings() {
       Spreadsheet import by SheetJS.</p>
   </section>`;
 }
+// ------------------------------------------------------------ monthly auto-debits
+function recurring() { return state.data?.settings?.recurring || []; }
+/** Debits that repeat with the same bank and amount on about the same day in at least 2 of the last 3 months. */
+function recurringSuggestions() {
+  const since = shiftMonth(monthKey(new Date()), -3) + '-01';
+  const g = {};
+  txs().filter(t => t.type === 'Debit' && t.date >= since && t.bank && t.bank !== 'Cash' && kindOf(t) !== 'Transfer' && t.source !== 'Auto').forEach(t => {
+    const k = t.bank + '|' + t.amount.toFixed(2) + '|' + (t.payee || '').slice(0, 14);
+    (g[k] = g[k] || []).push(t);
+  });
+  const have = recurring().map(r => r.bank + '|' + Number(r.amount).toFixed(2));
+  const used = {};
+  have.forEach(k => { used[k] = (used[k] || 0) + 1; });
+  const out = [];
+  Object.values(g).forEach(l => {
+    const months = new Set(l.map(t => t.date.slice(0, 7)));
+    if (months.size < 2) return;
+    const days = l.map(t => +t.date.slice(8, 10)).sort((a, b) => a - b), day = days[Math.floor(days.length / 2)];
+    if (days[days.length - 1] - days[0] > 6) return;                         // not on a steady day
+    const perMonth = Math.round(l.length / months.size);
+    const t = l[l.length - 1], k = t.bank + '|' + t.amount.toFixed(2);
+    for (let i = 0; i < perMonth; i++) {
+      if (used[k] > 0) { used[k]--; continue; }
+      out.push({ name: t.payee, amount: t.amount, day, bank: t.bank, account: t.account, category: t.category, mode: t.mode === 'UPI' ? 'UPI' : 'Auto-debit' });
+    }
+  });
+  return out.sort((a, b) => a.day - b.day);
+}
+function recurringCard() {
+  const list = recurring().slice().sort((a, b) => a.day - b.day);
+  const sugg = recurringSuggestions();
+  const total = list.filter(r => r.active !== false).reduce((a, r) => a + Number(r.amount), 0);
+  const ord = d => d + (d % 10 === 1 && d !== 11 ? 'st' : d % 10 === 2 && d !== 12 ? 'nd' : d % 10 === 3 && d !== 13 ? 'rd' : 'th');
+  return `<section class="card" id="recurring"><h2>Monthly auto-debits</h2>
+    <p class="muted small">Added automatically on their day each month (in the evening), so your balance stays right without typing them.
+      If the payment is already there, or the bank takes it a few days later, nothing is added twice.</p>
+    ${list.length ? list.map(r => `<div class="acct-row"><span class="b-ico" style="--c:${catColor(r.category)}">${esc(catInfo(r.category).emoji || '🔁')}</span>
+      <span class="b-mid"><b>${esc(r.name || r.category)}</b> · ${inr(r.amount, Number(r.amount) % 1 !== 0)}<br>
+        <span class="muted small">${ord(r.day)} of every month · ${esc(r.bank)} · ${esc(r.category)}</span></span>
+      <button class="link small danger-link" data-rec-del="${esc(r.id)}">Remove</button></div>`).join('')
+      + `<p class="small"><b>${inr(total, total % 1 !== 0)}</b> a month in ${list.length} auto-debit${list.length > 1 ? 's' : ''}.</p>`
+      : '<p class="muted small">None yet.</p>'}
+    ${sugg.length ? `<div class="sec-title" style="margin:14px 0 6px">Found in your payments</div>
+      ${sugg.map((r, i) => `<div class="acct-row"><span class="b-mid"><b>${esc(r.name)}</b> · ${inr(r.amount, r.amount % 1 !== 0)}<br>
+        <span class="muted small">around the ${ord(r.day)} · ${esc(r.bank)} · ${esc(r.category)}</span></span>
+        <button class="link small" data-rec-add="${i}">Add</button></div>`).join('')}` : ''}
+    <div class="sec-title" style="margin:14px 0 0">Add one yourself</div>
+    <div class="grid2">
+      <label class="field"><span>Name</span><input id="rec-name" placeholder="e.g. SIP, insurance, EMI"></label>
+      <label class="field"><span>Amount</span><input id="rec-amt" inputmode="decimal" placeholder="₹"></label>
+      <label class="field"><span>Day of month</span><input id="rec-day" inputmode="numeric" placeholder="1–31"></label>
+      <label class="field"><span>Bank</span><select id="rec-bank">${bankNames().map(b => `<option>${esc(b)}</option>`).join('')}</select></label>
+    </div>
+    <label class="field"><span>Category</span><select id="rec-cat">${cats().filter(c => c.kind !== 'Income' && c.name !== 'Uncategorised').map(c => `<option value="${esc(c.name)}">${esc(c.emoji)} ${esc(c.name)}</option>`).join('')}</select></label>
+    <button class="btn ghost" data-act="rec-add">Add auto-debit</button>
+  </section>`;
+}
+function saveRecurring(list, msg) {
+  mutate('settings', { settings: { recurring: list } }, () => { state.data.settings = Object.assign({}, state.data.settings, { recurring: list }); });
+  toast(msg);
+}
+
 function catEditRow(c) {
   return `<div class="cat-row">
     <input value="${esc(c.emoji)}" data-c="emoji" aria-label="Emoji">
@@ -1513,7 +1576,7 @@ document.addEventListener('click', e => {
   if (e.target.closest('#sheet') && !e.target.closest('.sheet-card')) { closeSheet(); return; }
   if (e.target.closest('#sheet')) return;
 
-  const el = e.target.closest('[data-open],[data-act],[data-shift],[data-period],[data-drill-cat],[data-drill-person],[data-drill-bank],[data-tab-go],[data-regime],[data-tf],[data-chip],[data-acct-del],[data-acct-bal],[data-clear]');
+  const el = e.target.closest('[data-open],[data-act],[data-shift],[data-period],[data-drill-cat],[data-drill-person],[data-drill-bank],[data-tab-go],[data-regime],[data-tf],[data-chip],[data-acct-del],[data-acct-bal],[data-clear],[data-rec-del],[data-rec-add]');
   if (!el) return;
   const d = el.dataset;
   if (d.open) openTx(d.open);
@@ -1536,7 +1599,13 @@ document.addEventListener('click', e => {
   else if (d.drillBank) { state.filters = Object.assign(EMPTY_FILTERS(), { bank: d.drillBank }); if (state.tab === 'home') { state.month = monthKey(new Date()); state.period = 'month'; } state.tab = 'list'; window.scrollTo(0, 0); render(); }
   else if (d.drillCat) { state.filters = Object.assign(EMPTY_FILTERS(), { category: d.drillCat }); state.tab = 'list'; window.scrollTo(0, 0); render(); }
   else if (d.drillPerson) { state.filters = Object.assign(EMPTY_FILTERS(), { person: d.drillPerson }); state.period = 'all'; state.tab = 'list'; render(); }
-  else if (d.acctDel) {
+  else if (d.recDel) {
+    const r = recurring().find(x => x.id === d.recDel);
+    if (r && confirm(`Stop adding ${r.name} (${inr(r.amount)}) every month? Payments already added stay.`)) saveRecurring(recurring().filter(x => x.id !== d.recDel), 'Auto-debit removed');
+  } else if (d.recAdd !== undefined) {
+    const r = recurringSuggestions()[Number(d.recAdd)];
+    if (r) saveRecurring(recurring().concat([Object.assign({ id: newId(), since: todayStr(), active: true }, r)]), `${r.name} added`);
+  } else if (d.acctDel) {
     const bank = d.acctDel;
     if (!confirm(`Remove ${bank} from your bank accounts? Its past payments stay; only the account and its balance card go.`)) return;
     const list = accounts().filter(x => x.bank !== bank);
@@ -1614,6 +1683,14 @@ function action(a) {
       if (changes.balance) st.balances = Object.assign({}, st.balances, { [bank]: Object.assign({ source: 'manual' }, changes.balance) });
     });
     toast('Added ' + bank);
+  } else if (a === 'rec-add') {
+    const amount = parseFloat($('#rec-amt').value.replace(/[₹,\s]/g, '')), day = parseInt($('#rec-day').value, 10);
+    if (!(amount > 0)) { toast('Enter the amount'); return; }
+    if (!(day >= 1 && day <= 31)) { toast('Enter the day of the month (1–31)'); return; }
+    const bank = $('#rec-bank').value, acct = accounts().find(x => x.bank === bank) || {};
+    const r = { id: newId(), name: $('#rec-name').value.trim() || $('#rec-cat').value, amount, day, bank, account: acct.account || '',
+      category: $('#rec-cat').value, mode: 'Auto-debit', since: todayStr(), active: true };
+    saveRecurring(recurring().concat([r]), 'Auto-debit added');
   } else if (a === 'cat-add') {
     $('#cat-rows').insertAdjacentHTML('beforeend', catEditRow({ name: '', kind: 'Expense', budget: 0, emoji: '📦' }));
   } else if (a === 'cat-save') {
