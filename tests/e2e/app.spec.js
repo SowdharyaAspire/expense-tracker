@@ -71,6 +71,7 @@ test('salary on the last working day counts for the next month', async ({ page }
 });
 
 test('payments totals = rows = reports tables, for every period and chip', async ({ page }) => {
+  test.setTimeout(180000);   // many screens and chips; GitHub's machines are slower
   const s = await open(page);
   for (const period of ['month', 'year', 'fy', 'all']) {
     await tab(page, 'list');

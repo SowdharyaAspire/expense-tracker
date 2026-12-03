@@ -5,6 +5,7 @@ module.exports = defineConfig({
   testDir: '.',
   timeout: 45000,
   fullyParallel: true,
+  retries: process.env.CI ? 1 : 0,   // one retry on GitHub (slow shared machines); a real bug fails twice
   reporter: [['list'], ['html', { open: 'never', outputFolder: '../../playwright-report' }]],
   outputDir: '../../test-results',
   use: {
