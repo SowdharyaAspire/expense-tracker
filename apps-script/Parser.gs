@@ -3,6 +3,18 @@
  * Pure functions (no Google services), so tests/parser.test.js can run them in Node.
  */
 
+// Exact sender domains of bank alert emails (old domains and RBI's new *.bank.in ones). Gmail's from: search is
+// loose (from:bank.in matched almost any .in address), so every email is also checked with isBankSender().
+var BANK_DOMAINS = ['icicibank.com', 'icici.bank.in', 'sbi.co.in', 'onlinesbi.sbi', 'sbi.bank.in',
+  'cityunionbank.com', 'cityunionbank.in', 'cub.bank.in', 'axisbank.com', 'axis.bank.in', 'axisbank.in'];
+
+function isBankSender(from) {
+  var m = String(from || '').toLowerCase().match(/@([a-z0-9.-]+)/);
+  if (!m) return false;
+  var host = m[1];
+  return BANK_DOMAINS.some(function (d) { return host === d || host.slice(-(d.length + 1)) === '.' + d; });
+}
+
 var BANKS = [
   { name: 'ICICI', re: /icici/i },
   { name: 'SBI', re: /\bsbi|state bank/i },
@@ -98,6 +110,7 @@ var PAYEE_DEBIT = [
   /\b(?:upi|imps|neft|pos|nach|ach)\/(?:[a-z0-9]*\d[a-z0-9]*\/)+([a-z][^\/\n.;]{1,40})/i, // "UPI/4335.../BIGBASKET", Axis "UPI/P2M/6111.../SWIGGY"
   new RegExp('\\bat\\s+(.+?)' + END, 'i'),                      // card: "spent ... at AMAZON on"
   new RegExp('\\bon\\s+([a-z][a-z0-9 &*._-]{2,40}?)' + END, 'i'), // card: "on 01-Dec-26 on AMAZON PAY IN."
+  /\binfo:?\s*(?:vin|vps|ips|pos|ecom)\s*[*\/]\s*([a-z][\w&' .-]{1,40}?)(?=\s*\.\s|\s+the\b|\s*$)/i,  // ICICI card: "Info: VIN*Swiggy . The..."
   /\binfo:?\s*(?:upi|imps|neft|pos|ach|nach)?[\/-]?(?:[a-z]{0,4}\d+[\/-])?([a-z][^\/\n]{1,40})/i,
   new RegExp('\\btowards\\s+(?:nach\\s+|ecs\\s+|si\\s+)?(.+?)' + END, 'i'),
   new RegExp('\\bfor\\s+(?:nach\\s+|ecs\\s+|si\\s+)?(.+?)' + END, 'i'),
@@ -271,5 +284,6 @@ function categorize(tx, rules, raw) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { parseMessage: parseMessage, categorize: categorize, ruleMatches: ruleMatches, detectDate: detectDate, splitMessages: splitMessages, parseNarration: parseNarration, emailCore: emailCore };
+  module.exports = { parseMessage: parseMessage, categorize: categorize, ruleMatches: ruleMatches, detectDate: detectDate, splitMessages: splitMessages, parseNarration: parseNarration, emailCore: emailCore,
+    isBankSender: isBankSender };
 }

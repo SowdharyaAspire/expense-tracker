@@ -9,7 +9,7 @@ const ctx = { module: { exports: {} } };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/Parser.gs'), 'utf8'), ctx);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/Rules.gs'), 'utf8'), ctx);
-const { parseMessage, categorize, detectDate, splitMessages, parseNarration } = ctx.module.exports;
+const { parseMessage, categorize, detectDate, splitMessages, parseNarration, emailCore, isBankSender } = ctx.module.exports;
 const rules = ctx.DEFAULT_RULES.map(r => ({ keyword: r[0], category: r[1], type: r[2] || 'Debit' }));
 
 const cases = [
@@ -139,6 +139,21 @@ for (const [n, want] of narrations) {
   }
 }
 if (splitMessages(['a debited', '', ' b credited ', '', '', ''].join('\n')).length !== 2) { fails++; console.log('FAIL splitMessages'); }
+
+// Email alerts: only real bank senders are read (Gmail's from: search is loose)
+for (const [from, want] of [['ICICI Bank <alert@icicibank.com>', true], ['noreply@sbi.bank.in', true],
+  ['Alerts <alerts@axisbank.com>', true], ['x@inconf.in', false], ['hr@example-company.com', false],
+  ['a@notreallyicicibank.com', false], ['someone@gmail.com', false]]) {
+  if (isBankSender(from) !== want) { fails++; console.log(`FAIL isBankSender ${from}`); }
+}
+// ICICI debit-card alert email (format of a real alert, details changed)
+{
+  const mail = 'Dear Customer, Greetings from ICICI Bank. A purchase of Rs. 389.00 has been made using your Debit Card ' +
+    'linked to ICICI Bank Account XX123 on 02-Dec-26. Info: VIN*Swiggy . The Available Balance in your account is Rs. 1,000.00.';
+  const p = parseMessage(emailCore(mail), 'alert@icicibank.com');
+  const got = [p.type, p.amount, p.payee, p.mode, p.bank].join('|');
+  if (got !== 'Debit|389|Swiggy|Card|ICICI') { fails++; console.log('FAIL ICICI card email: ' + got); }
+}
 for (const c of cases) {
   const p = parseMessage(c.text, c.sender);
   const got = Object.assign({}, p, p.ok ? categorize(p, rules, c.text) : {});

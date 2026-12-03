@@ -11,10 +11,17 @@
 var EXPENSE_URL = 'PASTE_WEB_APP_URL_ENDING_IN_/exec';
 var EXPENSE_KEY = 'PASTE_SECRET_KEY';
 
-// Bank senders: ICICI, SBI, City Union Bank (old domains and the new *.bank.in domains).
-var BANK_QUERY = 'newer_than:7d -label:expense-logged ' +
-  '(from:icicibank.com OR from:bank.in OR from:sbi.co.in OR from:onlinesbi.sbi OR from:cityunionbank.com OR from:cityunionbank.in OR from:axisbank.com) ' +
-  '(debited OR credited OR spent OR withdrawn OR transaction)';
+// Bank senders: exact domains (Gmail's from: search is loose, so every message is checked again below).
+var BANK_DOMAINS = ['icicibank.com', 'icici.bank.in', 'sbi.co.in', 'onlinesbi.sbi', 'sbi.bank.in',
+  'cityunionbank.com', 'cityunionbank.in', 'cub.bank.in', 'axisbank.com', 'axis.bank.in', 'axisbank.in'];
+var BANK_QUERY = 'newer_than:7d -label:expense-logged (' +
+  BANK_DOMAINS.map(function (d) { return 'from:' + d; }).join(' OR ') + ') (debited OR credited OR spent OR withdrawn)';
+
+function isBankSender(from) {
+  var m = String(from || '').toLowerCase().match(/@([a-z0-9.-]+)/);
+  if (!m) return false;
+  return BANK_DOMAINS.some(function (d) { return m[1] === d || m[1].slice(-(d.length + 1)) === '.' + d; });
+}
 
 function hourly() { sendBankAlerts(); }
 
@@ -27,7 +34,7 @@ function setup() {
 
 // One-time: Axis alert emails since 1 April 2026 (other banks for that period came from statements).
 // Run backfillAxisTest() first (5 emails), check the app, then backfillAxis() for the rest.
-var AXIS_BACKFILL_QUERY = 'after:2026/04/01 -label:expense-logged from:axisbank.com (debited OR credited OR spent OR withdrawn OR transaction)';
+var AXIS_BACKFILL_QUERY = 'after:2026/04/01 -label:expense-logged (from:axisbank.com OR from:axis.bank.in) (debited OR credited OR spent OR withdrawn)';
 function backfillAxisTest() { sendBankAlerts(AXIS_BACKFILL_QUERY, 5); }
 function backfillAxis() {
   var start = Date.now();
@@ -46,6 +53,7 @@ function sendBankAlerts(query, max) {
   threads.forEach(function (thread) {
     var allOk = true;
     thread.getMessages().forEach(function (m) {
+      if (!isBankSender(m.getFrom())) return;        // old replies in a thread, non-bank senders
       var res = UrlFetchApp.fetch(EXPENSE_URL, {
         method: 'post',
         contentType: 'text/plain',

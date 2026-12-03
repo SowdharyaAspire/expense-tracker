@@ -100,7 +100,9 @@ function doPost(e) {
     switch (body.action) {
       case 'sms': return json_(ingest_(body.text, body.sender, body.at ? new Date(body.at) : new Date(), 'SMS'));
       // From the helper script in another Gmail account (apps-script/helper/PersonalGmail.gs).
-      case 'email': return json_(ingest_(emailCore(body.text), body.sender, body.at ? new Date(body.at) : new Date(), 'Email'));
+      case 'email':
+        if (!isBankSender(body.sender)) return json_({ status: 'skipped', reason: 'not a bank email' });
+        return json_(ingest_(emailCore(body.text), body.sender, body.at ? new Date(body.at) : new Date(), 'Email'));
       case 'paste': return json_(pasteMessages_(body.text));
       case 'import': return json_(importStatement_(body));
       case 'settings': return json_(saveSettings_(body.settings || {}));
@@ -112,6 +114,7 @@ function doPost(e) {
       case 'delete': return json_(deleteTx_(body.id));
       case 'categories': return json_(saveCategories_(body.categories || []));
       case 'dismiss': return json_(dismissUnparsed_(body.id));
+      case 'dismissMany': return json_(dismissMany_(body.ids || []));
       default: return json_({ ok: false, error: 'Unknown action ' + body.action });
     }
   } catch (err) {
@@ -227,7 +230,8 @@ function ingestInner_(text, sender, when, source, dateFromText) {
   var p = parseMessage(text, sender);
   if (p.skip) return { status: 'skipped', reason: p.reason };
   if (!p.ok) {
-    sheet_(SHEET_UNPARSED).appendRow([newId_(), Utilities.formatDate(when, TZ, 'yyyy-MM-dd HH:mm'), source, sender || '', text, p.reason]);
+    var seen = readRows_(SHEET_UNPARSED, UNPARSED_COLS).some(function (u) { return String(u.text) === String(text); });
+    if (!seen) sheet_(SHEET_UNPARSED).appendRow([newId_(), Utilities.formatDate(when, TZ, 'yyyy-MM-dd HH:mm'), source, sender || '', text, p.reason]);
     return { status: 'unparsed', reason: p.reason };
   }
   var tx = {
@@ -495,6 +499,15 @@ function saveCategories_(list) {
   return { status: 'saved', categories: readCategories_() };
 }
 
+/** Remove several unreadable-message rows at once (bottom up, so row numbers stay valid). */
+function dismissMany_(ids) {
+  var want = {};
+  ids.forEach(function (i) { want[String(i)] = true; });
+  var rows = readRows_(SHEET_UNPARSED, UNPARSED_COLS).filter(function (u) { return want[String(u.id)]; });
+  rows.sort(function (a, b) { return b._row - a._row; }).forEach(function (u) { sheet_(SHEET_UNPARSED).deleteRow(u._row); });
+  return { status: 'dismissed', count: rows.length };
+}
+
 function dismissUnparsed_(id) {
   var r = readRows_(SHEET_UNPARSED, UNPARSED_COLS).filter(function (u) { return String(u.id) === String(id); })[0];
   if (r) sheet_(SHEET_UNPARSED).deleteRow(r._row);
@@ -616,13 +629,15 @@ function dailySummary() {
  */
 function scanGmail() {
   var q = PropertiesService.getScriptProperties().getProperty('GMAIL_QUERY') ||
-    'newer_than:2d -label:expense-logged (from:icicibank.com OR from:bank.in OR from:sbi.co.in OR from:cityunionbank.com OR from:axisbank.com) (debited OR credited OR spent)';
+    'newer_than:2d -label:expense-logged (' + BANK_DOMAINS.map(function (d) { return 'from:' + d; }).join(' OR ') + ') (debited OR credited OR spent OR withdrawn)';
+  var since = new Date(Date.now() - 3 * 24 * 3600 * 1000);
   var label = GmailApp.getUserLabelByName('expense-logged') || GmailApp.createLabel('expense-logged');
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
     GmailApp.search(q, 0, 30).forEach(function (thread) {
       thread.getMessages().forEach(function (m) {
+        if (!isBankSender(m.getFrom()) || m.getDate() < since) return;   // old replies in a thread, non-banks
         var text = emailCore(m.getPlainBody());
         ingest_(text, m.getFrom(), m.getDate(), 'Email');
       });
