@@ -31,7 +31,11 @@ async function open(page, hash = '') {
   await page.waitForTimeout(300);
   return Object.assign(sheet, { errors });
 }
-const tab = async (page, name) => { await page.locator(`.tabs [data-tab="${name}"]`).click(); await page.waitForTimeout(150); };
+const tab = async (page, name) => {                 // tab bar for home/list/plan/wealth, in-app links for the rest
+  const btn = page.locator(`.tabs [data-tab="${name}"]`);
+  if (await btn.count()) await btn.click(); else await page.evaluate(n => window.goTab(n), name);
+  await page.waitForTimeout(150);
+};
 async function listTotals(page) {
   const rows = page.locator('#list-body .tx');
   let out = 0, inn = 0;
@@ -46,8 +50,8 @@ test('home: bank balances, Left in banks and its breakdown agree', async ({ page
   const exp = {};
   for (const [b, x] of Object.entries(s.db.settings.balances)) exp[b] = x.amount + s.db.transactions.filter(t => t.bank === b && t.date > x.date).reduce((a, t) => a + (t.type === 'Credit' ? t.amount : -t.amount), 0);
   const total = Object.values(exp).reduce((a, v) => a + v, 0);
-  expect(num(await page.locator('.hero-big').textContent())).toBe(total);
-  for (const [b, v] of Object.entries(exp)) expect(num(await page.locator(`.bank[data-drill-bank="${b}"] b`).textContent())).toBe(v);
+  expect(num(await page.locator('.acct.total b').textContent())).toBe(total);
+  for (const [b, v] of Object.entries(exp)) expect(num(await page.locator(`.acct[data-drill-bank="${b}"] b`).textContent())).toBe(v);
   await page.locator('[data-act="left-explain"]').click();
   const sheet = page.locator('#sheet-body');
   const vals = (await sheet.locator('section').first().locator('.flowrow b').allTextContents()).map(num);
@@ -195,7 +199,7 @@ test('settings: bank account and auto-debit are saved', async ({ page }) => {
   await expect.poll(() => s.calls.find(c => c.action === 'settings' && c.settings.recurring)?.settings.recurring[0].amount).toBe(999);
   await expect(page.locator('#recurring')).toContainText('Gym');
   await tab(page, 'home');
-  await expect(page.locator('.bank[data-drill-bank="DDD"]')).toContainText('₹2,500');
+  await expect(page.locator('.acct[data-drill-bank="DDD"]')).toContainText('₹2,500');
   expect(s.errors).toEqual([]);
 });
 
@@ -217,7 +221,7 @@ test('statement import sends rows and the balance summary', async ({ page }) => 
 
 test('@visual every screen fits the phone and renders', async ({ page }, info) => {
   const s = await open(page);
-  for (const t of ['home', 'list', 'insights', 'reports', 'settings']) {
+  for (const t of ['home', 'list', 'plan', 'wealth', 'insights', 'reports', 'settings']) {
     if (t === 'settings') await page.locator('[data-tab-go="settings"]').first().click(); else await tab(page, t);
     await page.waitForTimeout(400);
     const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -240,5 +244,64 @@ test('insights: a normal month raises no alarms; a real overspend does', async (
   await tab(page, 'insights');
   await expect(page.locator('.insight', { hasText: 'Online Food' }).first()).toBeVisible();
   expect(Number(await page.locator('.ins-summary .crit b').textContent())).toBeGreaterThan(0);
+  expect(s.errors).toEqual([]);
+});
+
+test('redesign: safe to spend, quick add, accounts, coming up', async ({ page }) => {
+  const s = await open(page);
+  await expect(page.locator('.hero2 .h2-big')).toContainText('₹');
+  await page.locator('.quick input').fill('250 swiggy CCC');
+  await page.locator('.quick .q-go').click();
+  await expect.poll(() => s.calls.find(c => c.action === 'add')?.tx).toMatchObject({ amount: 250, payee: 'Swiggy', bank: 'CCC', category: 'Online Food' });
+  await page.locator('.quick input').fill('+5000 freelance AAA');
+  await page.locator('.quick .q-go').click();
+  await expect.poll(() => s.calls.filter(c => c.action === 'add').length).toBe(2);
+  expect(s.calls.filter(c => c.action === 'add')[1].tx.type).toBe('Credit');
+  await expect(page.locator('.acct.total')).toBeVisible();
+  await page.locator('[data-act="safe-explain"]').click();
+  await expect(page.locator('#sheet-body')).toContainText('Safe to spend per day');
+  expect(s.errors).toEqual([]);
+});
+
+test('plan: cash-flow calendar, afford check, goal and yearly expense saved as prefs', async ({ page }) => {
+  const s = await open(page);
+  await tab(page, 'plan');
+  await expect(page.locator('#cashflow')).toContainText('Salary (expected)');     // 29 Jan 2027 is the last working day
+  await page.locator('[data-afford] input').fill('15000');
+  await page.locator('[data-afford] .btn').click();
+  await expect(page.locator('#afford-out .verdict')).toBeVisible();
+  await page.locator('[data-act="goal-add"]').click();
+  await page.locator('#sf-name').fill('Emergency fund');
+  await page.locator('#sf-target').fill('200000');
+  await page.locator('#sf-save').click();
+  await expect.poll(() => s.calls.find(c => c.action === 'settings' && c.settings.prefs?.goals)?.settings.prefs.goals[0].target).toBe(200000);
+  await page.locator('[data-act="annual-add"]').click();
+  await page.locator('#sf-name').fill('Car insurance');
+  await page.locator('#sf-amount').fill('12000');
+  await page.locator('#sf-save').click();
+  await expect(page.locator('.card', { hasText: 'Yearly expenses' })).toContainText('Set aside ₹1,000 a month');
+  expect(s.db.transactions.length).toBeGreaterThan(40);                            // no transaction was touched
+  expect(s.errors).toEqual([]);
+});
+
+test('wealth: net worth = banks + invested + lent - owed, split bill and link stored in prefs', async ({ page }) => {
+  const s = await open(page);
+  await tab(page, 'wealth');
+  const nw = await page.evaluate(() => netWorthAt());
+  expect(nw.total).toBe(nw.banks + nw.invested + nw.lent - nw.owe + nw.other);
+  expect(nw.lent).toBe(20000);                                     // lent 30,000 to FRIEND, 10,000 came back
+  expect(num(await page.locator('.hero2.wealth .h2-big').textContent())).toBe(Math.round(nw.total));
+  await expect(page.locator('.card', { hasText: 'Loans and people' })).toContainText('FRIEND');
+  await page.locator('.tabs [data-tab="add"]').click();
+  await page.locator('#f-amount').fill('900');
+  await page.locator('#f-payee').fill('DINNER');
+  await page.locator('#f-cats [data-cat="Online Food"]').click();
+  await page.locator('#f-split').fill('Ravi, Meena');
+  await page.locator('#f-link').fill('https://drive.google.com/x');
+  await page.locator('#f-save').click();
+  await expect.poll(() => s.db.settings.prefs?.splits && Object.values(s.db.settings.prefs.splits)[0]?.each).toBe(300);
+  expect(Object.values(s.db.settings.prefs.links)[0]).toBe('https://drive.google.com/x');
+  await tab(page, 'wealth');
+  await expect(page.locator('.card', { hasText: 'From split bills' })).toContainText('Meena');
   expect(s.errors).toEqual([]);
 });

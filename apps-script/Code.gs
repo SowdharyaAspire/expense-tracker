@@ -627,6 +627,15 @@ function saveSettings_(changes) {
     }).filter(function (r) { return r.amount > 0 && r.bank; }).slice(0, 40);
   }
   if (changes.removeBalance) { s.balances = s.balances || {}; delete s.balances[String(changes.removeBalance)]; }
+  if (changes.prefs && typeof changes.prefs === 'object' && Object.prototype.toString.call(changes.prefs) !== '[object Array]') {
+    // app choices (goals, yearly expenses, splits, links, loan directions, other assets...): merged key by key, null removes
+    s.prefs = s.prefs || {};
+    Object.keys(changes.prefs).forEach(function (k) {
+      if (!/^[A-Za-z0-9_]{1,40}$/.test(k)) return;
+      if (changes.prefs[k] === null) delete s.prefs[k]; else s.prefs[k] = changes.prefs[k];
+    });
+    if (JSON.stringify(s.prefs).length > 60000) throw new Error('Preferences are too large (60 KB limit).');
+  }
   PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(s));
   return { status: 'saved', settings: s };
 }

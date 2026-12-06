@@ -61,7 +61,11 @@ async function installFakeSheet(page) {
     else if (body.action === 'add') { const tx = Object.assign({ source: 'Manual', ref: '' }, body.tx); db.transactions.push(tx); res = { ok: true, status: 'added', tx }; }
     else if (body.action === 'update') { const tx = db.transactions.find(t => t.id === body.id); Object.assign(tx, body.changes); res = { ok: true, status: 'updated', tx }; }
     else if (body.action === 'delete') { db.transactions = db.transactions.filter(t => t.id !== body.id); res = { ok: true, status: 'deleted' }; }
-    else if (body.action === 'settings') { Object.assign(db.settings, body.settings); res = { ok: true, status: 'saved', settings: db.settings }; }
+    else if (body.action === 'settings') {             // like the server: prefs merge key by key
+      const { prefs, ...rest } = body.settings; Object.assign(db.settings, rest);
+      if (prefs) { db.settings.prefs = db.settings.prefs || {}; for (const [k, v] of Object.entries(prefs)) { if (v === null) delete db.settings.prefs[k]; else db.settings.prefs[k] = v; } }
+      res = { ok: true, status: 'saved', settings: db.settings }; }
+    else if (body.action === 'categories') { db.categories = body.categories; res = { ok: true, status: 'saved' }; }
     else if (body.action === 'import') res = { ok: true, status: 'imported', added: body.rows.length, duplicates: 0, matchedManual: 0, balance: body.summary ? { difference: 0 } : null };
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(res) });
   });
