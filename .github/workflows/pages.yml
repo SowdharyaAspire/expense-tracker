@@ -8,6 +8,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+  pages: write
 concurrency:
   group: pages
   cancel-in-progress: true
@@ -22,3 +23,7 @@ jobs:
         run: |
           git subtree split --prefix web -b publish
           git push -f origin publish:gh-pages
+      - name: Ask Pages to build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST repos/${{ github.repository }}/pages/builds || true
