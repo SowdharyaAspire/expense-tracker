@@ -308,6 +308,7 @@ function insights() {
     const tagged = sum(txs().filter(t => fyOf(t.date) === fy && taxOf(t) && t.type === 'Debit'));
     if (tagged > 0) out.push({ w: 0, icon: '🧾', title: 'New tax regime: these payments do not reduce your tax', text: `${inr(tagged)} this financial year is tagged 80C/80D/HRA etc. Under the new regime most of these deductions do not apply. They are still tracked if you ever compare regimes with a tax advisor.` });
   }
+  if (window.extraInsights) out.push(...window.extraInsights());
   return out.sort((a, b) => b.w - a.w);
 }
 
@@ -1331,6 +1332,8 @@ function txForm(t, mode) {
     <option value="none" ${t.tax === 'none' ? 'selected' : ''}>Not for tax</option>
     ${TAX_SECTIONS.map(x => `<option value="${esc(x.id)}" ${t.tax === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
   <label class="field"><span>Note</span><textarea id="f-note" placeholder="Optional">${esc(t.note)}</textarea></label>
+  ${t.type !== 'Credit' ? `<label class="field"><span>Split with (names, comma separated)</span><input id="f-split" value="${esc(((window.prefs && prefs().splits || {})[t.id] || {}).people?.join(', ') || '')}" placeholder="e.g. Ravi, Meena: they owe you their share"></label>` : ''}
+  <label class="field"><span>Receipt or document link</span><input id="f-link" type="url" value="${esc((window.prefs && prefs().links || {})[t.id] || '')}" placeholder="Google Drive / photo link (optional)"></label>
   ${!isNew && t.payee && t.source !== 'Manual' ? `<label class="chk"><input type="checkbox" id="f-remember" ${t.review ? 'checked' : ''}> Always use this category for "${esc(t.payee)}"</label>` : ''}
   ${t.raw ? `<div class="field"><span>Original ${esc(t.source === 'Email' ? 'email' : 'SMS')}</span><div class="raw">${esc(t.raw)}</div></div>` : ''}
   ${t.ref || t.upi || t.account ? `<p class="muted small">${[t.account && 'A/c ' + t.account, t.upi, t.ref && 'Ref ' + t.ref].filter(Boolean).map(esc).join(' · ')}</p>` : ''}
@@ -1370,8 +1373,10 @@ function bindTxForm(el, t, mode, onDone) {
       date: $('#f-date', el).value || todayStr(), time: $('#f-time', el).value || nowTime(),
       mode: $('#f-mode', el).value, bank: $('#f-bank', el).value, note: $('#f-note', el).value.trim(), review: false, tax: $('#f-tax', el).value
     };
+    const txId = mode === 'add' ? newId() : t.id;
+    if (window.saveTxExtras) saveTxExtras(txId, amount, $('#f-split', el)?.value || '', $('#f-link', el)?.value || '');
     if (mode === 'add') {
-      const tx = Object.assign({ id: newId(), source: 'Manual', account: '', upi: '', ref: '', raw: '' }, changes);
+      const tx = Object.assign({ id: txId, source: 'Manual', account: '', upi: '', ref: '', raw: '' }, changes);
       mutate('add', { tx }, () => { state.data.transactions.push(tx); });
       toast('Added ' + inr(amount));
     } else {
@@ -1821,8 +1826,11 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 }
 if (!connected() && state.data && !state.data.demo) state.data = null;
 if (!connected() && !state.data) state.data = demoData();
-if (['home', 'list', 'insights', 'reports', 'settings'].includes(location.hash.slice(1))) state.tab = location.hash.slice(1);
-render();
-if (location.hash === '#add') openAdd();
-if (location.hash === '#review') openReview();
-refresh(true);
+function startApp() {
+  if (['home', 'list', 'insights', 'reports', 'settings', 'plan', 'wealth', 'glance'].includes(location.hash.slice(1))) state.tab = location.hash.slice(1);
+  render();
+  if (location.hash === '#add') openAdd();
+  if (location.hash === '#review') openReview();
+  refresh(true);
+}
+if (!document.querySelector('script[src^="features.js"]')) startApp();
